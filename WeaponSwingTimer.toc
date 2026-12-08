@@ -35,7 +35,7 @@
 ## AddonCompartmentFunc: WeaponSwingTimer_OnAddonCompartmentClick
 ## IconTexture: Interface\AddOns\WeaponSwingTimer\Shared\images\wst_logo_plain
 ## Author: LeftHandGlove, WatchYourSixx, Skad
-## Version: 2.8.6c
+## Version: 3.0.0
 ## DefaultState: enabled
 ## OptionalDeps: ColorPickerPlus
 ## SavedVariables: WST_Profiles
@@ -57,10 +57,9 @@ Shared/player.lua
 Shared/target.lua
 [Family]/target.lua [AllowLoadGameType mainline]
 Shared/castbar.lua
+[Family]/castbar.lua
 Shared/queuing.lua
 [Family]/queuing.lua
-
-[Family]/utilities/mobs.lua [AllowLoadGameType mainline]
 
 Shared/classes/warrior.lua
 [Family]/classes/warrior.lua

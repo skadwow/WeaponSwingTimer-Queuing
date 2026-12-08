@@ -249,6 +249,7 @@ if player.isRanged then
             player.OnUnitSpellCastFailedQuiet(unitTarget, spellID)
             queuing.OnUnitSpellCastFailedQuiet(unitTarget, spellID)
             hunter.OnUnitSpellCastFailedQuiet(unitTarget, spellID)
+            castbar.OnUnitSpellCastFailedQuiet(unitTarget, spellID)
         end
     end
 else
@@ -294,6 +295,7 @@ end
 
 function frame:PLAYER_LOGIN()
     player.OnPlayerLogin()
+    hunter.OnPlayerLogin()
     if PLAYER_CLASS == "WARRIOR" then
         warrior.OnPlayerLogin()
     elseif PLAYER_CLASS == "PALADIN" then
@@ -362,12 +364,6 @@ function frame:UNIT_ATTACK_SPEED(unitTarget)
     elseif unitTarget == "target" then
         target.OnAttackSpeedChanged()
     end
-end
-
-function frame:UNIT_SPELLCAST_SENT(unitTarget, _, _, spellID)
-    if unitTarget == "player" then
-        queuing.OnUnitSpellCastSent(unitTarget, spellID)
-    end;
 end
 
 frame:SetScript("OnEvent", function(self, event, ...)

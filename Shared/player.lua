@@ -42,20 +42,22 @@ player.isMoving                 = false
 player.frame                    = nil
 
 -- Values pertaining to the mainhand swing timer
-player.mainSwingTimer           = 0.00001
 player.mainSpeedBase            = GetWeaponSpeed(INVSLOT_MAINHAND)
 player.mainSpeed                = player.mainSpeedBase
+player.mainSwingTimer           = player.mainSpeed
 player.mainSpeedPrev            = nil
 player.mainID                   = GetInventoryItemID("player", 16)
 player.mainSpeedChanged         = false
+player.mainSpeedSecret          = false
 
 -- Values pertaining to the offhand swing timer
-player.offSwingTimer            = 0.00001
 player.offSpeedBase             = GetWeaponSpeed(INVSLOT_OFFHAND)
 player.offSpeed                 = player.offSpeedBase
+player.offSwingTimer            = player.offSpeed
 player.offSpeedPrev             = nil
 player.offID                    = GetInventoryItemID("player", 17)
 player.offSpeedChanged          = false
+player.offSpeedSecret           = false
 
 -- Most recently measured attack speed scale
 player.speedScale               = not issecretvalue(UnitAttackSpeed("player")) and UnitAttackSpeed("player") / player.mainSpeedBase or 1
@@ -73,7 +75,7 @@ player.tsWeaponSwap             = nil
 player.delayOffHand             = false
 
 -- Value for limiting offhand swing timer when not attacking
-local OFFHAND_IDLE_LIMIT        = 0.5500
+local OFFHAND_IDLE_LIMIT        = 0.4500
 
 -- Value for time spent casting past completion of the swing timer, used in case of cast failing/being canceled
 local spell_overflow_duration   = 0
@@ -83,9 +85,9 @@ player.tsPrevUnqueuedSpell      = 0
 -- Values for more precise calculation of swing timer after attack speed changes
 player.tsPrevMhSwing            = 0
 player.tsPrevOhSwing            = 0
-local prev_oh_limit_ts          = 0
+player.tsPrevOhLimit            = 0
 player.tsPrevAura               = 0
-local prev_parry_ts             = 0
+player.tsPrevParry              = 0
 player.tsPrevSpeed              = 0
 local BACKDATE_WINDOW           = 0.5000
 
@@ -97,7 +99,7 @@ local SWING_ERROR_THRESHOLD     = 0.1000
 local SWING_ERROR_PUSHBACK      = 0.5000
 
 -- Values for proper handling of swing timer when shapeshifting as a druid
-local is_shifting               = false
+player.isShifting               = false
 local shift_scale               = nil
 local shift_speed               = nil
 
@@ -125,8 +127,6 @@ local off_spark
 local off_left_text
 ---@type FontString
 local off_right_text
-
-local bar_width                 = 300
 
 local settings                  = {}
 player.default_settings         = {
@@ -234,32 +234,31 @@ local function scaleAttackSpeed()
         local new_timer
         if advancedSpeedScaling and inBackdateWindow then
             local swing_ts = player.tsPrevMhSwing
-            local parry_ts = prev_parry_ts
+            local parry_ts = player.tsPrevParry
             local scaled_timer, dt
 
             if swing_ts < aura_ts then                                      -- 1.a) if the most recent swing is prior to the aura event that triggered the speed change
-                scaled_timer = scale * (old_speed - (aura_ts - swing_ts))       -- scaled timer at the aura event
+                scaled_timer = scale * (aura_ts - swing_ts)                     -- scaled timer at the aura event
                 dt = t_speed_delay                                              -- time since the aura event
             else                                                            -- 1.b) if the most recent swing is after the aura event
-                scaled_timer = new_speed                                        -- scaled timer at the swing event
+                scaled_timer = 0                                                -- scaled timer at the swing event
                 dt = ts - swing_ts                                              -- time since the swing event
             end
 
             if parry_ts > aura_ts then                                      -- 2. if there was a parry between the aura and speed events
-                local min_parry_timer = new_speed * 0.20                        -- minimum time parry hasted to
+                local maxParryHaste = new_speed * 0.80                          -- minimum time parry hasted to
                 scaled_timer = scaled_timer - (parry_ts - aura_ts)              -- walk the timer forward to the parry event
-                if scaled_timer < min_parry_timer then                          -- if the new timer is past the minimum parry haste threshold
-                    scaled_timer = min_parry_timer                                  -- limit the timer to the threshold
+                if scaled_timer > maxParryHaste then                            -- if the new timer is past the minimum parry haste threshold
+                    scaled_timer = maxParryHaste                                  -- limit the timer to the threshold
                 end
                 dt = ts - parry_ts                                              -- update the remaining time to time since the parry event
             end
-            new_timer = scaled_timer - dt                                   -- the new swing timer is the timer scaled to the new speed at the most recent aura/swing/parry event minus the time from that event
-            new_timer = max(new_timer, 0)                                   -- limit the swing timer to 0
+            new_timer = scaled_timer + dt                                   -- the new swing timer is the timer scaled to the new speed at the most recent aura/swing/parry event minus the time from that event
         else
             new_timer = player.mainSwingTimer * scale
         end
         player.mainSwingTimer = new_timer
-        player.tsPrevMhSwing = ts - (new_speed - new_timer)                 -- shift the recorded swing timestamp to be as if no speed change occurred (for future calculations)
+        player.tsPrevMhSwing = ts - new_timer                               -- shift the recorded swing timestamp to be as if no speed change occurred (for future calculations)
     end
     if player.offSpeedChanged
             and player.hasOffHand
@@ -270,22 +269,26 @@ local function scaleAttackSpeed()
         local scale = new_speed / old_speed
         local swing_ts = player.tsPrevOhSwing
         local new_timer
-        if advancedSpeedScaling and inBackdateWindow and prev_oh_limit_ts < swing_ts then
+        if advancedSpeedScaling and inBackdateWindow and player.tsPrevOhLimit < swing_ts then
             local scaled_timer, dt
 
             if swing_ts < aura_ts then
-                scaled_timer = scale * (old_speed - (aura_ts - swing_ts))
+                scaled_timer = scale * (aura_ts - swing_ts)
                 dt = t_speed_delay
             else
-                scaled_timer = new_speed
+                scaled_timer = 0
                 dt = ts - swing_ts
             end
-            new_timer = max(scaled_timer - dt, player.isAttacking and 0 or OFFHAND_IDLE_LIMIT * new_speed)
+
+            new_timer = scaled_timer + dt
+            if not player.isAttacking and new_timer > OFFHAND_IDLE_LIMIT * new_speed then
+                new_timer = OFFHAND_IDLE_LIMIT * new_speed
+            end
         else
             new_timer = player.offSwingTimer * scale
         end
         player.offSwingTimer = new_timer
-        player.tsPrevOhSwing = ts - (new_speed - new_timer)
+        player.tsPrevOhSwing = ts - new_timer
     end
 end
 
@@ -297,17 +300,15 @@ function player.OnAttackSpeedChanged()
     player.UpdateMainWeaponSpeed()
     player.UpdateOffWeaponSpeed()
 
-    if is_shifting then
+    if player.isShifting then
         local new_spd_mh = player.mainSpeed
         shift_speed = new_spd_mh
         if not shift_scale then
             shift_scale = new_spd_mh / player.mainSpeedPrev
             player.mainSpeed = player.mainSpeedPrev
-            main_second_width = bar_width / player.mainSpeed
             return
         else
             player.mainSpeed = new_spd_mh / shift_scale
-            main_second_width = bar_width / player.mainSpeed
             player.mainSpeedChanged = player.mainSpeed ~= player.mainSpeedPrev
         end
     end
@@ -397,55 +398,63 @@ end
 function player.UpdateMainWeaponSpeed()
     local attackSpeed, _ = UnitAttackSpeed("player")
     if not issecretvalue(attackSpeed) then
+        player.mainSpeedSecret = false
         player.SetMainWeaponSpeed(attackSpeed)
     else
+        player.mainSpeedSecret = true
         player.SetMainWeaponSpeed(player.speedScale * player.mainSpeedBase)
     end
-    main_bar:SetMinMaxValues(0, attackSpeed)
 end
 
 function player.UpdateOffWeaponSpeed()
     local _, offhandAttackSpeed = UnitAttackSpeed("player")
+    if not offhandAttackSpeed then return end
+
     if not issecretvalue(offhandAttackSpeed) then
+        player.offSpeedSecret = false
         player.SetOffWeaponSpeed(offhandAttackSpeed)
     else
+        player.offSpeedSecret = true
         player.SetOffWeaponSpeed(player.speedScale * player.offSpeedBase)
     end
-    off_bar:SetMinMaxValues(0, offhandAttackSpeed or 0)
 end
 
 function player.SetMainWeaponSpeed(attackSpeed)
+    if player.mainSpeedSecret and player.mainSwingTimer > player.mainSpeed / 2 then return end
+
     player.mainSpeedPrev = player.mainSpeed
     player.mainSpeed = attackSpeed
     player.mainSpeedChanged = attackSpeed ~= player.mainSpeedPrev
     player.speedScale = attackSpeed / player.mainSpeedBase
+    main_bar:SetMinMaxValues(0, attackSpeed)
 end
 
 function player.SetOffWeaponSpeed(attackSpeed)
+    if player.offSpeedSecret and player.offSwingTimer > player.offSpeed / 2 then return end
+
     player.offSpeedPrev = player.offSpeed
     player.offSpeed = attackSpeed
     player.offSpeedChanged = attackSpeed ~= player.offSpeedPrev
-
-    if attackSpeed then
-        player.speedScale = attackSpeed / player.offSpeedBase
-    end
+    player.speedScale = attackSpeed / player.offSpeedBase
+    off_bar:SetMinMaxValues(0, attackSpeed or 0)
 end
 
 function player.ResetMainSwingTimer(carry)
     local ts = GetTimePreciseSec()
     player.tsPrevMhSwing = ts - (carry or 0)
     mh_overflow = 0
-    player.mainSwingTimer = player.mainSpeed
+    player.mainSwingTimer = 0
+    idleTime = 0
     if carry then
         player.UpdateMainSwingTimer(carry)
     end
-    if is_shifting then
+    if player.isShifting then
         if shift_speed then
             player.mainSpeed = shift_speed
             player.mainSpeedChanged = true
             scaleAttackSpeed()
         end
-        is_shifting = false
+        player.isShifting = false
         shift_scale = nil
         shift_speed = nil
     end
@@ -456,7 +465,7 @@ function player.ResetOffSwingTimer(carry)
         local ts = GetTimePreciseSec()
         player.tsPrevOhSwing = ts - (carry or 0)
         oh_overflow = 0
-        player.offSwingTimer = player.offSpeed
+        player.offSwingTimer = 0
         if carry then
             player.UpdateOffSwingTimer(carry)
         end
@@ -465,9 +474,8 @@ end
 
 function player.DelayOffSwingTimer(carry)
     if player.hasOffHand then
-        local new_off_swing_timer = player.mainSpeed + player.offSpeed / 2
-        local offset = player.offSpeed - new_off_swing_timer
-        player.ResetOffSwingTimer(offset + (carry or 0))
+        local offhandDelay = player.mainSpeed - player.offSpeed / 2
+        player.ResetOffSwingTimer((carry or 0) - offhandDelay)
     end
 end
 
@@ -533,7 +541,7 @@ local function CheckSpellSwingReset(unit, spellID, didCastSucceed)
         player.ResetMainSwingTimer()
         player.ResetOffSwingTimer()
     else
-        if player.mainSwingTimer == 0 and spell_overflow_duration > 0 and player.isAttacking then
+        if player.mainSwingTimer > player.mainSpeed and spell_overflow_duration > 0 and player.isAttacking then
             player.ResetMainSwingTimer(spell_overflow_duration)
         end
     end
@@ -564,8 +572,8 @@ end
 function player.LimitOffSwingTimer()
     if player.hasOffHand then
         local limit = OFFHAND_IDLE_LIMIT * player.offSpeed
-        if player.offSwingTimer < limit then
-            prev_oh_limit_ts = GetTimePreciseSec()
+        if player.offSwingTimer > limit then
+            player.tsPrevOhLimit = GetTimePreciseSec()
             player.offSwingTimer = limit
             return true
         else
@@ -580,8 +588,8 @@ function player.OnInCombatChanged(inCombat)
 end
 
 function player.ZeroizeSwingTimers()
-    player.mainSwingTimer = 0.0001
-    player.offSwingTimer = player.offSpeed * 0.6
+    player.mainSwingTimer = player.mainSpeed
+    player.offSwingTimer = player.offSpeed * OFFHAND_IDLE_LIMIT
 end
 
 function player.OnUiErrorMessage()
@@ -590,92 +598,119 @@ function player.OnUiErrorMessage()
     end
 end
 
+function player.UpdateMainSparkDisplay()
+    if player.mainSpeedSecret then
+        main_spark:Hide()
+    else
+        if addon_data.settings.appearance.sparks and player.mainSwingTimer < player.mainSpeed then
+            main_spark:Show()
+            local bar_size = min(player.mainSwingTimer * settings.width / player.mainSpeed, settings.width)
+            if settings.fill_empty then
+                main_spark:SetPoint("LEFT", bar_size - 8, 0)
+            else
+                main_spark:SetPoint("RIGHT", -bar_size + 8, 0)
+            end
+        else
+            main_spark:Hide()
+        end
+    end
+end
+
+function player.UpdateOffSparkDisplay()
+    if player.hasOffHand then
+        if player.offSpeedSecret then
+            off_spark:Hide()
+        else
+            if player.offSwingTimer < 0 then
+                off_spark:Hide()
+            elseif settings.show_offhand and (settings.combined_bar or addon_data.settings.appearance.sparks and player.offSwingTimer < player.offSpeed) then
+                off_spark:Show()
+                local bar_size = min(player.offSwingTimer * settings.width / player.offSpeed, settings.width)
+                if settings.fill_empty then
+                    off_spark:SetPoint("LEFT", bar_size - 8, 0)
+                else
+                    off_spark:SetPoint("RIGHT", -bar_size + 8, 0)
+                end
+            else
+                off_spark:Hide()
+            end
+        end
+    else
+        off_spark:Hide()
+    end
+end
+
 function player.UpdateMainSwingTimer(elapsed)
     if settings.enabled then
-        local overflow = elapsed - player.mainSwingTimer
-        local progress = false
-        if player.mainSwingTimer > 0 then
-            progress = true
-            player.mainSwingTimer = player.mainSwingTimer - elapsed
-            if player.mainSwingTimer < 0 then
-                player.mainSwingTimer = 0
-            end
+        local mainSpeed = player.mainSpeed
+
+        player.mainSwingTimer = player.mainSwingTimer + elapsed
+
+        local overflow = player.mainSwingTimer - mainSpeed
+
+        if not player.mainSpeedSecret then
+            player.mainSwingTimer = min(player.mainSwingTimer, mainSpeed)
+        end
+
+        if overflow < elapsed then
             spell_overflow_duration = 0
         end
+
         if overflow > 0 then
             if player.isAttacking then
                 mh_overflow = mh_overflow + overflow
                 if player.flagSwingError and mh_overflow > SWING_ERROR_THRESHOLD then
-                    local ts = GetTimePreciseSec()
-                    progress = true
-                    player.mainSwingTimer = max(SWING_ERROR_PUSHBACK - mh_overflow, 0)
-                    player.tsPrevMhSwing = ts - (player.mainSpeed - player.mainSwingTimer)
+                    player.mainSwingTimer = player.mainSwingTimer - (SWING_ERROR_PUSHBACK - SWING_ERROR_THRESHOLD)
+                    player.tsPrevMhSwing = GetTimePreciseSec() - player.mainSwingTimer
                     mh_overflow = 0
                 end
             end
             if UnitCastingInfo("player") then
                 spell_overflow_duration = spell_overflow_duration + overflow
             end
+            idleTime = idleTime + overflow
         end
 
-        if progress then
-            local swingTimer = player.mainSwingTimer
-            if settings.fill_empty then
-                main_bar:SetValue(player.mainSpeed - swingTimer)
-            else
-                main_bar:SetValue(swingTimer)
-            end
-            main_spark:SetShown(addon_data.settings.appearance.sparks and swingTimer > 0)
-            main_right_text:SetText(SimpleRound(swingTimer, 0.1))
-
-            if player.mainSwingTimer == 0 then
-                print(main_bar:GetValue(), player.mainSpeed)
-            end
-
-            idleTime = 0
+        if settings.fill_empty then
+            main_bar:SetValue(player.mainSwingTimer)
         else
-            idleTime = idleTime + elapsed
+            main_bar:SetValue(mainSpeed - player.mainSwingTimer)
         end
+        main_right_text:SetText(max(SimpleRound(mainSpeed - player.mainSwingTimer, 0.1), 0))
+
+        player.UpdateMainSparkDisplay()
     end
 end
 
 function player.UpdateOffSwingTimer(elapsed)
     if settings.enabled then
         if player.hasOffHand then
-            local overflow = elapsed - player.offSwingTimer
-            local progress = false
-            if player.offSwingTimer > (player.isAttacking and 0 or OFFHAND_IDLE_LIMIT * player.offSpeed) then
-                progress = true
-                player.offSwingTimer = player.offSwingTimer - elapsed
-                if player.offSwingTimer < 0 then
-                    player.offSwingTimer = 0
-                end
+            local offSpeed = player.offSpeed
+
+            player.offSwingTimer = player.offSwingTimer + elapsed
+            if not player.isAttacking and player.offSwingTimer > OFFHAND_IDLE_LIMIT * offSpeed then
+                player.offSwingTimer = OFFHAND_IDLE_LIMIT * offSpeed
             end
-            if not player.isAttacking then
-                if player.LimitOffSwingTimer() then
-                    progress = true
-                end
-            elseif overflow > 0 then
+
+            local overflow = player.offSwingTimer - offSpeed
+
+            if overflow > 0 then
                 oh_overflow = oh_overflow + overflow
                 if player.flagSwingError and oh_overflow > SWING_ERROR_THRESHOLD then
-                    local ts = GetTimePreciseSec()
-                    progress = true
-                    player.offSwingTimer = max(SWING_ERROR_PUSHBACK - oh_overflow, 0)
-                    player.tsPrevOhSwing = ts - (player.offSpeed - player.offSwingTimer)
+                    player.offSwingTimer = player.mainSwingTimer - (SWING_ERROR_PUSHBACK - oh_overflow)
+                    player.tsPrevOhSwing = GetTimePreciseSec() - player.offSwingTimer
                     oh_overflow = 0
                 end
             end
 
-            if progress then
-                local swingTimer = player.offSwingTimer
-                if settings.fill_empty then
-                    off_bar:SetValue(player.offSpeed - swingTimer)
-                else
-                    off_bar:SetValue(swingTimer)
-                end
-                off_spark:SetShown(settings.show_offhand and (settings.combined_bar or addon_data.settings.appearance.sparks and player.offSwingTimer > 0))
-                off_right_text:SetText(SimpleRound(swingTimer, 0.1))
+            if settings.fill_empty then
+                off_bar:SetValue(player.offSwingTimer)
+            else
+                off_bar:SetValue(offSpeed - player.offSwingTimer)
             end
+            off_right_text:SetText(max(SimpleRound(player.offSpeed - player.offSwingTimer, 0.1), 0))
+
+            player.UpdateOffSparkDisplay()
         end
     end
 end
@@ -693,16 +728,16 @@ function player.UpdateOffHandDisplay()
     if player.hasOffHand and settings.show_offhand and not settings.combined_bar then
         frame:SetHeight(settings.height * 2 + 2)
         off_bar:Show()
-        off_spark:SetShown(player.hasOffHand and settings.show_offhand and (settings.combined_bar or addon_data.settings.appearance.sparks and player.offSwingTimer > 0))
         off_left_text:SetShown(settings.show_left_text)
         off_right_text:SetShown(settings.show_right_text)
     else
         frame:SetHeight(settings.height)
         off_bar:Hide()
-        off_spark:Hide()
         off_left_text:Hide()
         off_right_text:Hide()
     end
+
+    player.UpdateOffSparkDisplay()
 
     addon_data.appearance.UpdateExampleFrameSettings()
 end
@@ -756,7 +791,6 @@ function player.UpdateVisualsOnSettingsChange()
         frame:ClearAllPoints()
         frame:SetPoint(settings.point, UIParent, settings.rel_point, settings.x_offset, settings.y_offset)
         frame:SetWidth(settings.width)
-        bar_width = settings.width
         frame:SetAlpha(player.inCombat and settings.in_combat_alpha or settings.ooc_alpha)
         if player.hasOffHand and settings.show_offhand and not settings.combined_bar then
             frame:SetHeight((settings.height * 2) + 2)
@@ -776,20 +810,26 @@ function player.UpdateVisualsOnSettingsChange()
         off_bar:SetHeight(settings.height)
 
         if settings.fill_empty then
+            main_bar:SetValue(player.mainSwingTimer)
+            if player.hasOffHand then
+                off_bar:SetValue(player.offSwingTimer)
+            end
+        else
             main_bar:SetValue(player.mainSpeed - player.mainSwingTimer)
             if player.hasOffHand then
                 off_bar:SetValue(player.offSpeed - player.offSwingTimer)
             end
-        else
-            main_bar:SetValue(player.mainSwingTimer)
-            off_bar:SetValue(player.offSwingTimer)
         end
 
         main_spark:SetSize(16, settings.height)
+        main_spark:ClearPoint("LEFT")
+        main_spark:ClearPoint("RIGHT")
         off_spark:SetSize(16, settings.height)
+        off_spark:ClearPoint("LEFT")
+        off_spark:ClearPoint("RIGHT")
 
-        main_spark:SetShown(addon_data.settings.appearance.sparks and player.mainSwingTimer > 0)
-        off_spark:SetShown(player.hasOffHand and settings.show_offhand and (settings.combined_bar or addon_data.settings.appearance.sparks and player.offSwingTimer > 0))
+        player.UpdateMainSparkDisplay()
+        player.UpdateOffSparkDisplay()
 
         main_left_text:SetPoint("TOPLEFT", 5, -(settings.height / 2) + (settings.fontsize / 2))
         main_left_text:SetTextColor(settings.main_text_r, settings.main_text_g, settings.main_text_b, settings.main_text_a)
@@ -859,6 +899,16 @@ function player.InitializeVisuals()
     frame:SetScript("OnDragStart", player.OnFrameDragStart)
     frame:SetScript("OnDragStop", player.OnFrameDragStop)
 
+    -- Create a holder frame for raising text frame level
+    frame.textFrame = CreateFrame("Frame", nil, frame)
+    frame.textFrame:SetFrameLevel(10)
+    frame.textFrame:SetAllPoints()
+
+    -- Create a holder frame for raising spark frame level
+    frame.sparkFrame = CreateFrame("Frame", nil, frame)
+    frame.sparkFrame:SetFrameLevel(9)
+    frame.sparkFrame:SetAllPoints()
+
     -- Create the main hand bar
     frame.main_bar = CreateFrame("StatusBar", nil, frame)
     main_bar = frame.main_bar
@@ -867,23 +917,19 @@ function player.InitializeVisuals()
     main_bar:SetPoint("TOP")
     main_bar:SetMinMaxValues(0, player.mainSpeed)
     -- Create the main spark
-    frame.main_spark = frame:CreateTexture(nil,"OVERLAY")
+    frame.main_spark = frame.sparkFrame:CreateTexture(nil,"OVERLAY")
     main_spark = frame.main_spark
+    main_spark:SetPoint("TOP")
     main_spark:SetTexture('Interface/AddOns/WeaponSwingTimer/Shared/images/Spark')
-    main_spark:SetPoint("RIGHT", frame.main_bar, 8, 0)
-    -- Create a holder frame for raising text frame level
-    main_bar.textFrame = CreateFrame("Frame", nil , main_bar)
-    main_bar.textFrame:SetFrameLevel(5)
-    main_bar.textFrame:SetAllPoints()
     -- Create the main hand bar left text
-    main_bar.left_text = main_bar.textFrame:CreateFontString(nil, "OVERLAY")
+    main_bar.left_text = frame.textFrame:CreateFontString(nil, "OVERLAY")
     main_left_text = main_bar.left_text
     main_left_text:SetFont(addon_data.utils.GetFont(), settings.fontsize)
     main_left_text:SetText(L"Main-Hand")
     main_left_text:SetJustifyV("MIDDLE")
     main_left_text:SetJustifyH("LEFT")
     -- Create the main hand bar right text
-    main_bar.right_text = main_bar.textFrame:CreateFontString(nil, "OVERLAY")
+    main_bar.right_text = frame.textFrame:CreateFontString(nil, "OVERLAY")
     main_right_text = main_bar.right_text
     main_right_text:SetFont(addon_data.utils.GetFont(), settings.fontsize)
     main_right_text:SetJustifyV("MIDDLE")
@@ -897,24 +943,20 @@ function player.InitializeVisuals()
     off_bar:SetPoint("BOTTOM")
     off_bar:SetMinMaxValues(0, player.offSpeed)
     -- Create the off spark
-    frame.off_spark = frame:CreateTexture(nil,"OVERLAY")
+    frame.off_spark = frame.sparkFrame:CreateTexture(nil,"OVERLAY")
     off_spark = frame.off_spark
+    off_spark:SetPoint("BOTTOM")
     off_spark:SetTexture('Interface/AddOns/WeaponSwingTimer/Shared/images/Spark')
-    off_spark:SetPoint("RIGHT", frame.off_bar, 8, 0)
-    -- Create a holder frame for raising text frame level
-    off_bar.textFrame = CreateFrame("Frame", nil , off_bar)
-    off_bar.textFrame:SetFrameLevel(5)
-    off_bar.textFrame:SetAllPoints()
     -- Create the off hand bar left text
-    off_bar.left_text = frame.off_bar.textFrame:CreateFontString(nil, "OVERLAY")
-    off_left_text = frame.off_bar.left_text
+    off_bar.left_text = frame.textFrame:CreateFontString(nil, "OVERLAY")
+    off_left_text = off_bar.left_text
     off_left_text:SetFont(addon_data.utils.GetFont(), settings.fontsize)
     off_left_text:SetText(L"Off-Hand")
     off_left_text:SetJustifyV("MIDDLE")
     off_left_text:SetJustifyH("LEFT")
     -- Create the off hand bar right text
-    off_bar.right_text = frame.off_bar.textFrame:CreateFontString(nil, "OVERLAY")
-    off_right_text = frame.off_bar.right_text
+    off_bar.right_text = frame.textFrame:CreateFontString(nil, "OVERLAY")
+    off_right_text = off_bar.right_text
     off_right_text:SetFont(addon_data.utils.GetFont(), settings.fontsize)
     off_right_text:SetJustifyV("MIDDLE")
     off_right_text:SetJustifyH("RIGHT")

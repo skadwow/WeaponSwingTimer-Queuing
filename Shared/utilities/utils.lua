@@ -88,5 +88,5 @@ function utils.GetWeaponSpeed(slot)
     end
 
     cache[weapon_id] = speed
-    return speed
+    return tonumber(speed)
 end

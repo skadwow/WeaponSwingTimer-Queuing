@@ -216,7 +216,6 @@ end
 function warrior.UpdateVisualsOnSettingsChange()
     if player.class ~= "WARRIOR" then return end
 
-    local frame = player.frame
     addon_data.appearance.SetupBar(barSlamDelay, addon_data.settings.player.show_border, "Right")
     barSlamDelay:SetStatusBarColor(settings.slam_delay_r, settings.slam_delay_g, settings.slam_delay_b, settings.slam_delay_a)
     sparkSlamGCD:SetVertexColor(settings.slam_delay_r, settings.slam_delay_g, settings.slam_delay_b, settings.slam_delay_a)

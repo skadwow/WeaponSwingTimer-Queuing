@@ -50,16 +50,8 @@ function castbar.is_spell_shoot(spellID)
     return SHOOT_IDS[spellID] or false
 end
 
-local PLAYER_GUID           = addon_data.player.guid
 local PLAYER_CLASS          = addon_data.player.class
 local PLAYER_IS_RANGED      = addon_data.player.isRanged
-
-local PUSHBACK_EVENTS       = {
-    ["SWING_DAMAGE"]            = true,
-    ["ENVIRONMENTAL_DAMAGE"]    = true,
-    ["RANGE_DAMAGE"]            = true,
-    ["SPELL_DAMAGE"]            = true,
-}
 
 local settings              = {}
 castbar.default_settings    = {
@@ -89,15 +81,12 @@ castbar.default_settings    = {
 
 castbar.casting = false
 castbar.casting_shot = false
-castbar.casting_spell_id = 0
 castbar.cast_timer = 0.1
 castbar.cast_time = 0.1
 castbar.last_failed_time = GetTime()
 castbar.cast_start_time = GetTime()
-castbar.hitcount = 0
-castbar.initial_pushback_time = 0
-castbar.initial_cast_time = 0
-castbar.total_pushback = 0
+castbar.pushbackValue = 1
+castbar.spellID = nil
 
 function castbar.LoadSettings()
     settings = addon_data.settings.castbar
@@ -131,49 +120,27 @@ end
 --- berserk haste is a simple calculation to derive the percent of berserking haste provided to the player from their health percent
 
 function castbar.UpdateCastTimer(elapsed)
-    local base_cast_time = SHOT_SPELL_IDS[castbar.casting_spell_id].castTime
+    if not castbar.spellID then return end
 
-    if (castbar.cast_timer < 0.25) then
-        castbar.cast_time = base_cast_time * addon_data.hunter.range_cast_speed_modifer
-    end
+    local maxCastTime = SHOT_SPELL_IDS[castbar.spellID].castTime * addon_data.hunter.range_cast_speed_modifer
 
-    castbar.cast_timer = GetTime() - castbar.cast_start_time
-    if castbar.cast_timer > castbar.cast_time + 0.1 then
+    castbar.cast_timer = castbar.cast_timer + elapsed
+    if castbar.cast_timer > maxCastTime + 0.1 then
         castbar.OnUnitSpellCastFailed("player", 1)
     end
-
-    castbar.total_pushback = castbar.cast_time - castbar.initial_cast_time
 end
 
 function castbar.OnUpdate(elapsed)
-    if settings.enabled and (PLAYER_CLASS == "HUNTER") then
-        -- Update the cast bar timers
-        if castbar.casting_shot then
-            castbar.UpdateCastTimer(elapsed)
-        end
-        -- Update the visuals
+    if PLAYER_CLASS == "HUNTER" then
+        castbar.UpdateCastTimer(elapsed)
         castbar.UpdateVisualsOnUpdate()
     end
 end
 
 function castbar.CastPushback()
     if castbar.casting_shot then
-            -- https://wow.gamepedia.com/index.php?title=Interrupt&oldid=305918
         castbar.pushbackValue = castbar.pushbackValue or 1
-
-        if ((GetTime() - castbar.cast_start_time) < 1) and (castbar.hitcount < 1) then
-            castbar.initial_pushback_time = GetTime() - castbar.cast_start_time
-        end
-
-        if castbar.initial_pushback_time > 0 then
-            castbar.cast_time = castbar.cast_time + castbar.initial_pushback_time
-            castbar.initial_pushback_time = 0
-            castbar.pushbackValue = 1
-        else
-            castbar.cast_time = castbar.cast_time + castbar.pushbackValue
-        end
-
-        castbar.hitcount = castbar.hitcount + 1
+        castbar.cast_timer = max(castbar.cast_timer - castbar.pushbackValue, 0)
         castbar.pushbackValue = max(castbar.pushbackValue - 0.2, 0.2)
     end
 end
@@ -194,14 +161,15 @@ function castbar.StartCastingSpell(spellID)
             if (not castbar.casting_shot) and (castbar.is_spell_multi_shot(spellID) and settings.show_multishot_cast_bar) or (castbar.is_spell_aimed_shot(spellID) and settings.show_aimedshot_cast_bar) then
                 castbar.cast_start_time = GetTime()
                 castbar.casting_shot = true
-                castbar.casting_spell_id = spellID
+                castbar.spellID = spellID
                 castbar.pushbackValue = 1
-                castbar.initial_pushback_time = 0
-                castbar.hitcount = 0
-                castbar.initial_cast_time = castTime
+
+                castTime = SHOT_SPELL_IDS[spellID].castTime * addon_data.hunter.range_cast_speed_modifer
+                castbar.cast_time = castTime
                 castbar.cast_timer = 0
                 castbar.frame.spell_bar:SetStatusBarColor(0.7, 0.4, 0, 1)
-                castbar.frame.spell_bar:SetMinMaxValues(0, castbar.cast_time)
+                castbar.frame.spell_bar:SetMinMaxValues(0, castTime)
+                castbar.frame:SetAlpha(1)
 
                 if settings.show_latency_bars then
                     local _, _, _, latency = GetNetStats()
@@ -215,29 +183,6 @@ function castbar.StartCastingSpell(spellID)
     end
 end
 
--- Using combat log to detect pushback hits as well as starting to use spell cast events to replace the old version of detection that was implied
-function castbar.OnCombatLogUnfiltered(combatInfo)
-    local sourceGUID = combatInfo[4]
-    local destGUID = combatInfo[8]
-        if sourceGUID == PLAYER_GUID then
-    local subevent = combatInfo[2]
-
-        if subevent == "SPELL_CAST_START" then
-            local spellID = combatInfo[12]
-            addon_data.hunter.FeignStatus = false
-            if castbar.is_spell_multi_shot(spellID) or castbar.is_spell_aimed_shot(spellID) then
-                castbar.StartCastingSpell(spellID)
-            end
-        end
-    elseif destGUID == PLAYER_GUID then
-        local subevent = combatInfo[2]
-
-        if PUSHBACK_EVENTS[subevent] then
-            castbar.CastPushback()
-        end
-    end
-end
-
 --- upon spell cast succeeded, check if is auto shot and reset timer, adjust ranged speed based on haste. 
 --- If not auto shot, set bar to green *commented out
 function castbar.OnUnitSpellCastSucceeded(unit, spellID)
@@ -245,7 +190,6 @@ function castbar.OnUnitSpellCastSucceeded(unit, spellID)
         castbar.casting = false
 
         if SHOT_SPELL_IDS[spellID] then
-            castbar.casting_spell_id = 0
             castbar.casting_shot = false
             -- only show green bar overlay if setting is enabled
             local spell_aimed_enabled = (castbar.is_spell_aimed_shot(spellID) and settings.show_aimedshot_cast_bar)
@@ -267,23 +211,22 @@ function castbar.OnUnitSpellCastFailed(unit, spellID)
         castbar.last_failed_time = GetTime()
         castbar.casting = false
         castbar.pushbackValue = 1
-        castbar.initial_pushback_time = 0
-        castbar.hitcount = 0
 
         local spell_aimed_enabled = (castbar.is_spell_aimed_shot(spellID) and settings.show_aimedshot_cast_bar)
         local spell_multi_enabled = (castbar.is_spell_multi_shot(spellID) and settings.show_multishot_cast_bar)
-        if (castbar.casting_spell_id > 0) and (spell_aimed_enabled or spell_multi_enabled) then
+        if spell_aimed_enabled or spell_multi_enabled then
             castbar.casting_shot = false
-            castbar.casting_spell_id = 0
-            if spell_aimed_enabled or spell_multi_enabled then
-                castbar.frame.spell_bar:SetStatusBarColor(0.7, 0, 0, 1)
-                if settings.show_cast_text then
-                    frame.spell_text_center:SetText(L"Failed")
-                end
-                frame.spell_bar:SetValue(100)
+            castbar.frame.spell_bar:SetStatusBarColor(0.7, 0, 0, 1)
+            if settings.show_cast_text then
+                frame.spell_text_center:SetText(L"Failed")
             end
+            frame.spell_bar:SetValue(100)
         end
     end
+end
+
+function castbar.OnUnitSpellCastFailedQuiet(unit, spellID)
+    castbar.OnUnitSpellCastFailed(unit, spellID)
 end
 
 function castbar.OnUnitSpellCastInterrupted(unit, spellID)
@@ -291,22 +234,16 @@ function castbar.OnUnitSpellCastInterrupted(unit, spellID)
     if unit == "player" and (castbar.is_spell_multi_shot(spellID) or castbar.is_spell_aimed_shot(spellID)) then
         castbar.casting = false
         castbar.pushbackValue = 1
-        castbar.initial_pushback_time = 0
-        castbar.hitcount = 0
 
         local spell_aimed_enabled = (castbar.is_spell_aimed_shot(spellID) and settings.show_aimedshot_cast_bar)
         local spell_multi_enabled = (castbar.is_spell_multi_shot(spellID) and settings.show_multishot_cast_bar)
-        if (castbar.casting_spell_id > 0) and (spell_aimed_enabled or spell_multi_enabled) then
+        if spell_aimed_enabled or spell_multi_enabled then
             castbar.casting_shot = false
-            castbar.casting_spell_id = 0
-
-            if spell_aimed_enabled or spell_multi_enabled then
-                frame.spell_bar:SetStatusBarColor(0.7, 0, 0, 1)
-                if settings.show_cast_text then
-                    frame.spell_text_center:SetText(L"Interrupted")
-                end
-                frame.spell_bar:SetValue(100)
+            frame.spell_bar:SetStatusBarColor(0.7, 0, 0, 1)
+            if settings.show_cast_text then
+                frame.spell_text_center:SetText(L"Interrupted")
             end
+            frame.spell_bar:SetValue(100)
         end
     end
 end
@@ -318,20 +255,11 @@ function castbar.UpdateVisualsOnUpdate()
 
     if addon_data.player.inCombat or castbar.casting_shot then
         if castbar.casting_shot then
-
-            local time_left = math.max(SimpleRound(castbar.cast_time - castbar.cast_timer, 0.1), 0)
-            frame.spell_bar_text:SetText(string.format("%.1f", time_left))
-            frame:SetAlpha(1)
             frame.spell_bar:SetStatusBarColor(settings.cast_r, settings.cast_g, settings.cast_b, settings.cast_a)
-            local new_width = settings.width * (castbar.cast_timer / castbar.cast_time)
-            new_width = math.min(new_width, settings.width)
             frame.spell_bar:SetValue(castbar.cast_timer)
-            frame.spell_spark:SetPoint("TOPLEFT", new_width - 8, 0)
-            if new_width == settings.width or not addon_data.settings.appearance.sparks then
-                frame.spell_spark:Hide()
-            else
-                frame.spell_spark:Show()
-            end
+            frame.spell_bar_text:SetText(max(SimpleRound(castbar.cast_time - castbar.cast_timer, 0.1), 0))
+            frame.spell_spark:SetPoint("TOPLEFT", settings.width * castbar.cast_timer / castbar.cast_time - 8, 0)
+            frame.spell_spark:SetShown(addon_data.settings.appearance.sparks and castbar.cast_timer < castbar.cast_time)
         else
              local new_alpha = 0
 
@@ -461,6 +389,7 @@ function castbar.InitializeVisuals()
 
     -- Create the range spell shot bar
     frame.spell_bar = CreateFrame("StatusBar", nil, frame)
+    frame.spell_bar:SetAllPoints()
 
     frame.spell_bar.textFrame = CreateFrame("Frame", nil, frame.spell_bar)
     frame.spell_bar.textFrame:SetAllPoints()
@@ -531,6 +460,11 @@ function castbar.UpdateConfigPanelValues()
         settings.raptor_r, settings.raptor_g, settings.raptor_b, settings.raptor_a)
     panel.raptor_text_color_picker.foreground:SetColorTexture(
         settings.raptor_text_r, settings.raptor_text_g, settings.raptor_text_b, settings.raptor_text_a)
+
+    if addon_data.utils.IsForeverWow() then
+        panel.show_multishot_clip_bar_checkbox:Hide()
+        panel.multi_clip_color_picker:Hide()
+    end
 end
 
 function castbar.ShowMultiShotClipBarCheckBoxOnClick(self)

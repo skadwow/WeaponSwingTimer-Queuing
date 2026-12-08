@@ -126,12 +126,12 @@ elseif addon_data.utils.IsForeverWow() then
     SPELL_INFO[20905]   = {spellID = 20905, name = L"Trueshot Aura", rank = 4}
     SPELL_INFO[20906]   = {spellID = 20906, name = L"Trueshot Aura", rank = 5}
     SPELL_INFO[2643]    = {spellID = 2643, name = L"Multi-Shot", castTime = 0.5, cooldown = 6}
-    SPELL_INFO[19434]   = {spellID = 19434, name = L"Aimed Shot", rank = 1, castTime = 2.5, cooldown = 6}
-    SPELL_INFO[20900]   = {spellID = 20900, name = L"Aimed Shot", rank = 2, castTime = 2.5, cooldown = 6}
-    SPELL_INFO[20901]   = {spellID = 20901, name = L"Aimed Shot", rank = 3, castTime = 2.5, cooldown = 6}
-    SPELL_INFO[20902]   = {spellID = 20902, name = L"Aimed Shot", rank = 4, castTime = 2.5, cooldown = 6}
-    SPELL_INFO[20903]   = {spellID = 20903, name = L"Aimed Shot", rank = 5, castTime = 2.5, cooldown = 6}
-    SPELL_INFO[20904]   = {spellID = 20904, name = L"Aimed Shot", rank = 6, castTime = 2.5, cooldown = 6}
+    SPELL_INFO[19434]   = {spellID = 19434, name = L"Aimed Shot", rank = 1, castTime = 2, cooldown = 6}
+    SPELL_INFO[20900]   = {spellID = 20900, name = L"Aimed Shot", rank = 2, castTime = 2, cooldown = 6}
+    SPELL_INFO[20901]   = {spellID = 20901, name = L"Aimed Shot", rank = 3, castTime = 2, cooldown = 6}
+    SPELL_INFO[20902]   = {spellID = 20902, name = L"Aimed Shot", rank = 4, castTime = 2, cooldown = 6}
+    SPELL_INFO[20903]   = {spellID = 20903, name = L"Aimed Shot", rank = 5, castTime = 2, cooldown = 6}
+    SPELL_INFO[20904]   = {spellID = 20904, name = L"Aimed Shot", rank = 6, castTime = 2, cooldown = 6}
     SPELL_INFO[2973]    = {spellID = 2973, name = L"Raptor Strike", rank = 1, cooldown = 6}
     SPELL_INFO[14260]   = {spellID = 14260, name = L"Raptor Strike", rank = 2, cooldown = 6}
     SPELL_INFO[14261]   = {spellID = 14261, name = L"Raptor Strike", rank = 3, cooldown = 6}

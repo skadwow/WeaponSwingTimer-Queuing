@@ -360,7 +360,8 @@ local rangedSpeed = 2
 local multiSpeed = 1
 local autoSpeed = 0.5
 local shootShotTimer = rangedSpeed + autoSpeed
-local shootCastTimer = autoSpeed
+
+local isShooting = false
 
 local castSpeed = 3
 local castTimer = castSpeed
@@ -371,7 +372,6 @@ local exampleFrame
 
 local function ExampleFrames_OnUpdate(self, elapsed)
     local frame
-    local value
 
     frame = exampleFrame.playerFrame
     playerMainhandTimer = playerMainhandTimer + elapsed
@@ -379,6 +379,7 @@ local function ExampleFrames_OnUpdate(self, elapsed)
         playerMainhandTimer = playerMainhandTimer - playerMainhandSpeed
     end
     frame.mainBar:SetValue(playerMainhandTimer)
+    frame.mainSpark:SetPoint("LEFT", playerMainhandTimer * addon_data.settings.player.width / playerMainhandSpeed - 8, 0)
     frame.mainRightText:SetText(SimpleRound(playerMainhandSpeed - playerMainhandTimer, 0.1))
 
     playerOffhandTimer = playerOffhandTimer + elapsed
@@ -386,6 +387,7 @@ local function ExampleFrames_OnUpdate(self, elapsed)
         playerOffhandTimer = playerOffhandTimer - playerOffhandSpeed
     end
     frame.offBar:SetValue(playerOffhandTimer)
+    frame.offSpark:SetPoint("LEFT", playerOffhandTimer * addon_data.settings.player.width / playerOffhandSpeed - 8, 0)
     frame.offRightText:SetText(SimpleRound(playerOffhandSpeed - playerOffhandTimer, 0.1))
 
     frame = exampleFrame.targetFrame
@@ -394,6 +396,7 @@ local function ExampleFrames_OnUpdate(self, elapsed)
         targetMainhandTimer = targetMainhandTimer - targetMainhandSpeed
     end
     frame.mainBar:SetValue(targetMainhandTimer)
+    frame.mainSpark:SetPoint("LEFT", targetMainhandTimer * addon_data.settings.target.width / targetMainhandSpeed - 8, 0)
     frame.mainRightText:SetText(SimpleRound(targetMainhandSpeed - targetMainhandTimer, 0.1))
 
     targetOffhandTimer = targetOffhandTimer + elapsed
@@ -401,43 +404,56 @@ local function ExampleFrames_OnUpdate(self, elapsed)
         targetOffhandTimer = targetOffhandTimer - targetOffhandSpeed
     end
     frame.offBar:SetValue(targetOffhandTimer)
+    frame.offSpark:SetPoint("LEFT", targetOffhandTimer * addon_data.settings.target.width / targetOffhandSpeed - 8, 0)
     frame.offRightText:SetText(SimpleRound(targetOffhandSpeed - targetOffhandTimer, 0.1))
 
     frame = exampleFrame.autoFrame
     if addon_data.settings.hunter.one_bar then
-        value = value + elapsed
-        if value > (rangedSpeed + autoSpeed) then
-            value = 0
+        shootShotTimer = shootShotTimer + elapsed
+        if shootShotTimer > (rangedSpeed + autoSpeed) then
+            shootShotTimer = 0
         end
-        frame.shotBar:SetValue(value)
-        frame.shotText:SetText(SimpleRound(value, 0.1))
+        frame.shotBar:SetValue(shootShotTimer)
+        frame.rightSpark:SetPoint("LEFT", shootShotTimer * addon_data.settings.hunter.width / (rangedSpeed + autoSpeed) - 8, 0)
     else
-        if frame.shotBar:IsShown() then
-            shootShotTimer = shootShotTimer - elapsed
-            if shootShotTimer < 0 then
-                frame.shotBar:Hide()
-                frame.clipBar:Hide()
-                frame.castBar:SetValue(-shootShotTimer)
-                frame.castBar:Show()
-                frame.leftSpark:SetPoint("LEFT", frame.castBar, -8, 0)
-                frame.rightSpark:SetPoint("RIGHT", frame.castBar, 8, 0)
+        if isShooting then
+            shootShotTimer = shootShotTimer + elapsed
+            if shootShotTimer >= autoSpeed then
+                isShooting = false
+                shootShotTimer = rangedSpeed - (shootShotTimer - autoSpeed)
+                frame.shotBar:SetMinMaxValues(0, rangedSpeed)
+                frame.shotBar:SetStatusBarColor(
+                    addon_data.settings.hunter.cooldown_r,
+                    addon_data.settings.hunter.cooldown_g,
+                    addon_data.settings.hunter.cooldown_b,
+                    addon_data.settings.hunter.cooldown_a
+                )
+                if not addon_data.utils.IsForeverWow() then
+                    frame.clipBar:Show()
+                end
             end
-            frame.shotBar:SetValue(shootShotTimer)
-            frame.shotText:SetText(SimpleRound(shootShotTimer + autoSpeed, 0.1))
         else
-            shootCastTimer = shootCastTimer + elapsed
-            if shootCastTimer > autoSpeed then
-                frame.shotBar:SetValue(rangedSpeed + autoSpeed - shootCastTimer)
-                frame.shotBar:Show()
-                frame.clipBar:Show()
-                frame.castBar:Hide()
-                frame.leftSpark:SetPoint("LEFT", frame.shotBar, -8, 0)
-                frame.rightSpark:SetPoint("RIGHT", frame.shotBar, 8, 0)
+            shootShotTimer = shootShotTimer - elapsed
+            if shootShotTimer <= 0 then
+                isShooting = true
+                shootShotTimer = -shootShotTimer
+                frame.shotBar:SetMinMaxValues(0, autoSpeed)
+                frame.shotBar:SetStatusBarColor(
+                    addon_data.settings.hunter.auto_cast_r,
+                    addon_data.settings.hunter.auto_cast_g,
+                    addon_data.settings.hunter.auto_cast_b,
+                    addon_data.settings.hunter.auto_cast_a
+                )
+                if not addon_data.utils.IsForeverWow() then
+                    frame.clipBar:Hide()
+                end
             end
-            frame.castBar:SetValue(shootCastTimer)
-            frame.shotText:SetText(SimpleRound(autoSpeed - shootCastTimer, 0.1))
         end
+        frame.leftSpark:SetPoint("LEFT", frame, "CENTER", -shootShotTimer / 2 * addon_data.settings.hunter.width / (isShooting and autoSpeed or rangedSpeed) - 8, 0)
+        frame.rightSpark:SetPoint("LEFT", frame, "CENTER", shootShotTimer / 2 * addon_data.settings.hunter.width / (isShooting and autoSpeed or rangedSpeed) - 8, 0)
     end
+    frame.shotBar:SetValue(shootShotTimer)
+    frame.shotText:SetText(SimpleRound(shootShotTimer, 0.1))
 
     frame = exampleFrame.castFrame
     castTimer = castTimer + elapsed
@@ -445,6 +461,7 @@ local function ExampleFrames_OnUpdate(self, elapsed)
         castTimer = castTimer - castSpeed
     end
     frame.castBar:SetValue(castTimer)
+    frame.castSpark:SetPoint("LEFT", castTimer * addon_data.settings.castbar.width / castSpeed - 8, 0)
 end
 
 function appearance.UpdateExampleFrameSettings()
@@ -577,16 +594,6 @@ function appearance.UpdateExampleFrameSettings()
     frame:SetScale(scale)
     frame:SetPointsOffset(0, -40 / scale)
 
-    frame.castBar:SetMinMaxValues(0, rangedSpeed)
-    frame.castBar:SetWidth(width)
-    frame.castBar:SetHeight(height)
-    frame.castBar:SetStatusBarColor(
-        addon_data.settings.hunter.auto_cast_r,
-        addon_data.settings.hunter.auto_cast_g,
-        addon_data.settings.hunter.auto_cast_b,
-        addon_data.settings.hunter.auto_cast_a
-    )
-
     frame.shotBar:SetWidth(width)
     frame.shotBar:SetHeight(height)
     frame.shotBar:SetStatusBarColor(
@@ -601,51 +608,69 @@ function appearance.UpdateExampleFrameSettings()
     frame.shotText:SetFontHeight(addon_data.settings.hunter.fontsize)
     frame.shotText:SetShown(addon_data.settings.hunter.show_text)
 
-    frame.clipBar:SetWidth(width)
-    frame.clipBar:SetHeight(height)
-    frame.clipBar:SetShown(addon_data.settings.castbar.show_multishot_clip_bar)
-    frame.clipBar:SetStatusBarColor(
-        addon_data.settings.castbar.clip_r,
-        addon_data.settings.castbar.clip_g,
-        addon_data.settings.castbar.clip_b,
-        addon_data.settings.castbar.clip_a
+    if not addon_data.utils.IsForeverWow() then
+        frame.clipBar:SetWidth(width)
+        frame.clipBar:SetHeight(height)
+        frame.clipBar:SetShown(addon_data.settings.castbar.show_multishot_clip_bar)
+        frame.clipBar:SetStatusBarColor(
+            addon_data.settings.castbar.clip_r,
+            addon_data.settings.castbar.clip_g,
+            addon_data.settings.castbar.clip_b,
+            addon_data.settings.castbar.clip_a
+        )
+    end
+
+    frame.castBar:SetMinMaxValues(0, rangedSpeed)
+    frame.castBar:SetWidth(width)
+    frame.castBar:SetHeight(height)
+    frame.castBar:SetStatusBarColor(
+        addon_data.settings.hunter.auto_cast_r,
+        addon_data.settings.hunter.auto_cast_g,
+        addon_data.settings.hunter.auto_cast_b,
+        addon_data.settings.hunter.auto_cast_a
     )
 
     if addon_data.settings.hunter.one_bar then
         appearance.SetupBar(frame.castBar, addon_data.settings.hunter.show_border)
         appearance.SetupBar(frame.shotBar, addon_data.settings.hunter.show_border)
-        appearance.SetupBar(frame.clipBar, addon_data.settings.hunter.show_border)
 
         frame.shotBar:SetMinMaxValues(0, rangedSpeed + autoSpeed)
-        frame.clipBar:SetMinMaxValues(0, rangedSpeed + autoSpeed)
         frame.castBar:SetMinMaxValues(0, rangedSpeed + autoSpeed)
 
         frame.shotBar:SetFillStyle(Enum.StatusBarFillStyle.Standard)
-        frame.clipBar:SetFillStyle(Enum.StatusBarFillStyle.Reverse)
         frame.castBar:SetFillStyle(Enum.StatusBarFillStyle.Reverse)
 
-        frame.clipBar:SetValue(2 * autoSpeed)
         frame.castBar:SetValue(autoSpeed)
         frame.castBar:Show()
         frame.leftSpark:Hide()
         frame.rightSpark:SetShown(settings.sparks)
+
+        if not addon_data.utils.IsForeverWow() then
+            appearance.SetupBar(frame.clipBar, addon_data.settings.hunter.show_border)
+            frame.clipBar:SetMinMaxValues(0, rangedSpeed + autoSpeed)
+            frame.clipBar:SetFillStyle(Enum.StatusBarFillStyle.Reverse)
+            frame.clipBar:SetValue(2 * autoSpeed)
+        end
     else
         appearance.SetupBar(frame.castBar, addon_data.settings.hunter.show_border, "Bidirectional")
         appearance.SetupBar(frame.shotBar, addon_data.settings.hunter.show_border, "Bidirectional")
-        appearance.SetupBar(frame.clipBar, addon_data.settings.hunter.show_border, "Bidirectional")
 
         frame.shotBar:SetMinMaxValues(0, rangedSpeed)
-        frame.clipBar:SetMinMaxValues(0, rangedSpeed)
         frame.castBar:SetMinMaxValues(0, autoSpeed)
 
         frame.shotBar:SetFillStyle(Enum.StatusBarFillStyle.Center)
-        frame.clipBar:SetFillStyle(Enum.StatusBarFillStyle.Center)
         frame.castBar:SetFillStyle(Enum.StatusBarFillStyle.Center)
 
-        frame.clipBar:SetValue(multiSpeed)
         frame.castBar:Hide()
         frame.leftSpark:SetShown(settings.sparks)
         frame.rightSpark:SetShown(settings.sparks)
+
+        if not addon_data.utils.IsForeverWow() then
+            appearance.SetupBar(frame.clipBar, addon_data.settings.hunter.show_border, "Bidirectional")
+            frame.clipBar:SetMinMaxValues(0, rangedSpeed)
+            frame.clipBar:SetFillStyle(Enum.StatusBarFillStyle.Center)
+            frame.clipBar:SetValue(multiSpeed)
+        end
     end
 
 
@@ -727,18 +752,16 @@ function appearance.CreateExampleFrame()
     exampleFrame.playerFrame.mainBar:SetPoint("TOPLEFT")
     exampleFrame.playerFrame.mainBar:SetSize(EXAMPLE_WIDTH, EXAMPLE_HEIGHT)
 
-    exampleFrame.playerFrame.mainSpark = exampleFrame.playerFrame:CreateTexture(nil, "OVERLAY")
+    exampleFrame.playerFrame.mainSpark = exampleFrame.playerFrame.mainBar:CreateTexture(nil, "OVERLAY")
     exampleFrame.playerFrame.mainSpark:SetTexture("Interface/AddOns/WeaponSwingTimer/Shared/images/Spark")
-    exampleFrame.playerFrame.mainSpark:SetPoint("RIGHT", exampleFrame.playerFrame.mainBar, 8, 0)
     exampleFrame.playerFrame.mainSpark:SetSize(16, EXAMPLE_HEIGHT)
 
     exampleFrame.playerFrame.offBar = CreateFrame("StatusBar", nil, exampleFrame.playerFrame)
     exampleFrame.playerFrame.offBar:SetPoint("BOTTOMLEFT")
     exampleFrame.playerFrame.offBar:SetSize(EXAMPLE_WIDTH, EXAMPLE_HEIGHT)
 
-    exampleFrame.playerFrame.offSpark = exampleFrame.playerFrame:CreateTexture(nil, "OVERLAY")
+    exampleFrame.playerFrame.offSpark = exampleFrame.playerFrame.offBar:CreateTexture(nil, "OVERLAY")
     exampleFrame.playerFrame.offSpark:SetTexture("Interface/AddOns/WeaponSwingTimer/Shared/images/Spark")
-    exampleFrame.playerFrame.offSpark:SetPoint("RIGHT", exampleFrame.playerFrame.offBar, 8, 0)
     exampleFrame.playerFrame.offSpark:SetSize(16, EXAMPLE_HEIGHT)
 
     exampleFrame.playerFrame.textFrame = CreateFrame("Frame", nil, exampleFrame.playerFrame)
@@ -776,18 +799,16 @@ function appearance.CreateExampleFrame()
     exampleFrame.targetFrame.mainBar:SetPoint("TOPLEFT")
     exampleFrame.targetFrame.mainBar:SetSize(EXAMPLE_WIDTH, EXAMPLE_HEIGHT)
 
-    exampleFrame.targetFrame.mainSpark = exampleFrame.targetFrame:CreateTexture(nil, "OVERLAY")
+    exampleFrame.targetFrame.mainSpark = exampleFrame.targetFrame.mainBar:CreateTexture(nil, "OVERLAY")
     exampleFrame.targetFrame.mainSpark:SetTexture("Interface/AddOns/WeaponSwingTimer/Shared/images/Spark")
-    exampleFrame.targetFrame.mainSpark:SetPoint("RIGHT", exampleFrame.targetFrame.mainBar, 8, 0)
     exampleFrame.targetFrame.mainSpark:SetSize(16, EXAMPLE_HEIGHT)
 
     exampleFrame.targetFrame.offBar = CreateFrame("StatusBar", nil, exampleFrame.targetFrame)
     exampleFrame.targetFrame.offBar:SetPoint("BOTTOMLEFT")
     exampleFrame.targetFrame.offBar:SetSize(EXAMPLE_WIDTH, EXAMPLE_HEIGHT)
 
-    exampleFrame.targetFrame.offSpark = exampleFrame.targetFrame:CreateTexture(nil, "OVERLAY")
+    exampleFrame.targetFrame.offSpark = exampleFrame.targetFrame.offBar:CreateTexture(nil, "OVERLAY")
     exampleFrame.targetFrame.offSpark:SetTexture("Interface/AddOns/WeaponSwingTimer/Shared/images/Spark")
-    exampleFrame.targetFrame.offSpark:SetPoint("RIGHT", exampleFrame.targetFrame.offBar, 8, 0)
     exampleFrame.targetFrame.offSpark:SetSize(16, EXAMPLE_HEIGHT)
 
     exampleFrame.targetFrame.textFrame = CreateFrame("Frame", nil, exampleFrame.targetFrame)
@@ -830,14 +851,12 @@ function appearance.CreateExampleFrame()
     exampleFrame.autoFrame.shotBar:SetPoint("TOP")
     exampleFrame.autoFrame.shotBar:SetSize(EXAMPLE_WIDTH, EXAMPLE_HEIGHT)
 
-    exampleFrame.autoFrame.leftSpark = exampleFrame.autoFrame:CreateTexture(nil, "OVERLAY")
+    exampleFrame.autoFrame.leftSpark = exampleFrame.autoFrame.shotBar:CreateTexture(nil, "OVERLAY")
     exampleFrame.autoFrame.leftSpark:SetTexture("Interface/AddOns/WeaponSwingTimer/Shared/images/Spark")
-    exampleFrame.autoFrame.leftSpark:SetPoint("LEFT", exampleFrame.autoFrame.shotBar, -8, 0)
     exampleFrame.autoFrame.leftSpark:SetSize(16, EXAMPLE_HEIGHT)
 
-    exampleFrame.autoFrame.rightSpark = exampleFrame.autoFrame:CreateTexture(nil, "OVERLAY")
+    exampleFrame.autoFrame.rightSpark = exampleFrame.autoFrame.shotBar:CreateTexture(nil, "OVERLAY")
     exampleFrame.autoFrame.rightSpark:SetTexture("Interface/AddOns/WeaponSwingTimer/Shared/images/Spark")
-    exampleFrame.autoFrame.rightSpark:SetPoint("RIGHT", exampleFrame.autoFrame.shotBar, 8, 0)
     exampleFrame.autoFrame.rightSpark:SetSize(16, EXAMPLE_HEIGHT)
 
     exampleFrame.autoFrame.clipBar = CreateFrame("StatusBar", nil, exampleFrame.autoFrame)
@@ -852,6 +871,8 @@ function appearance.CreateExampleFrame()
     exampleFrame.autoFrame.shotText:SetFont(addon_data.utils.GetFont(), 12)
     exampleFrame.autoFrame.shotText:SetText("0.5")
 
+    WST = exampleFrame.autoFrame
+
 
     exampleFrame.castFrame = CreateFrame("Frame", nil, exampleFrame)
     exampleFrame.castFrame:SetPoint("TOPLEFT", exampleFrame.autoFrame, "BOTTOMLEFT", 0, -200)
@@ -864,9 +885,8 @@ function appearance.CreateExampleFrame()
     exampleFrame.castFrame.castBar:SetPoint("TOPLEFT")
     exampleFrame.castFrame.castBar:SetSize(EXAMPLE_WIDTH, EXAMPLE_HEIGHT)
 
-    exampleFrame.castFrame.castSpark = exampleFrame.castFrame:CreateTexture(nil, "OVERLAY")
+    exampleFrame.castFrame.castSpark = exampleFrame.castFrame.castBar:CreateTexture(nil, "OVERLAY")
     exampleFrame.castFrame.castSpark:SetTexture("Interface/AddOns/WeaponSwingTimer/Shared/images/Spark")
-    exampleFrame.castFrame.castSpark:SetPoint("RIGHT", exampleFrame.castFrame.castBar, 8, 0)
     exampleFrame.castFrame.castSpark:SetSize(16, EXAMPLE_HEIGHT)
 
     exampleFrame.castFrame.textFrame = CreateFrame("Frame", nil, exampleFrame.castFrame)

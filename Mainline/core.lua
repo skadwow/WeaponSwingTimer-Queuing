@@ -5,8 +5,8 @@ local addon_data = select(2, ...)
 local L = addon_data.localization.get
 
 local core                  = addon_data.core
+local castbar               = addon_data.castbar
 local hunter                = addon_data.hunter
-local mobs                  = addon_data.mobs
 local player                = addon_data.player
 local queuing               = addon_data.queuing
 local utils                 = addon_data.utils
@@ -14,33 +14,25 @@ local utils                 = addon_data.utils
 local frame                 = core.core_frame
 
 local EVENTS = {
-    "NAME_PLATE_UNIT_ADDED",
-    "NAME_PLATE_UNIT_REMOVED",
-    "PLAYER_SOFT_ENEMY_CHANGED",
-    "PLAYER_SOFT_INTERACT_CHANGED",
+    "ADDON_RESTRICTION_STATE_CHANGED",
     "PLAYER_SWING",
     "UNIT_COMBAT",
-    "UNIT_DIED",
-    "UNIT_TARGET",
 }
 for _, event in ipairs(EVENTS) do
     tinsert(core.events, event)
 end
 
-function frame:NAME_PLATE_UNIT_ADDED(unitToken)
-    mobs:NAME_PLATE_UNIT_ADDED(unitToken)
-end
+do
+    local COMBAT                = Enum.AddOnRestrictionType.Combat
+    local INACTIVE              = Enum.AddOnRestrictionState.Inactive
 
-function frame:NAME_PLATE_UNIT_REMOVED(unitToken)
-    mobs:NAME_PLATE_UNIT_REMOVED(unitToken)
-end
-
-function frame:PLAYER_SOFT_ENEMY_CHANGED()
-    mobs:PLAYER_SOFT_ENEMY_CHANGED()
-end
-
-function frame:PLAYER_SOFT_INTERACT_CHANGED()
-    mobs:PLAYER_SOFT_INTERACT_CHANGED()
+    function frame:ADDON_RESTRICTION_STATE_CHANGED(type, state)
+        if type == COMBAT and state == INACTIVE then
+            if UnitAttackSpeed("player") ~= 0 then
+                player.OnAttackSpeedChanged()
+            end
+        end
+    end
 end
 
 do
@@ -62,7 +54,6 @@ end
 
 function frame:PLAYER_TARGET_CHANGED()
     utils.DebugPrint("PLAYER_TARGET_CHANGED")
-    mobs:PLAYER_TARGET_CHANGED()
     player.OnPlayerTargetChanged()
     queuing.OnPlayerTargetChanged()
 end
@@ -70,13 +61,15 @@ end
 function frame:UNIT_COMBAT(unitTarget, event)
     if unitTarget == "player" then
         player.OnUnitCombat(event)
+        if player.class == "HUNTER" then
+            castbar.OnUnitCombat(event)
+        end
     end
 end
 
-function frame:UNIT_DIED(unitGUID)
-    mobs:UNIT_DIED(unitGUID)
-end
-
-function frame:UNIT_TARGET(unitTarget)
-    mobs:UNIT_TARGET(unitTarget)
+function frame:UNIT_SPELLCAST_SENT(unitTarget, _, _, spellID)
+    if unitTarget == "player" then
+        queuing.OnUnitSpellCastSent(unitTarget, spellID)
+        castbar.OnUnitSpellCastSent(spellID)
+    end
 end

@@ -41,18 +41,36 @@ target.default_settings     = {
 target.class = "WARRIOR"
 target.guid = 0
 
-target.main_swing_timer = 0.00001
-target.prev_main_weapon_speed = 2
-target.main_weapon_speed = 2
+target.mainSwingTimer = 0.00001
+target.mainSpeedPrev = 2
+target.mainSpeed = 2
 target.main_weapon_id = GetInventoryItemID("target", 16)
-target.main_speed_changed = false
+target.mainSpeedChanged = false
 
-target.off_swing_timer = 0.00001
-target.prev_off_weapon_speed = 2
-target.off_weapon_speed = 2
+target.offSwingTimer = 0.00001
+target.offSpeedPrev = 2
+target.offSpeed = 2
 target.off_weapon_id = GetInventoryItemID("target", 17)
-target.has_offhand = false
-target.off_speed_changed = false
+target.hasOffhand = false
+target.offSpeedChanged = false
+
+-- Values pertaining to UI sizing for quicker access
+---@type Frame|StatusBar|Texture
+local main_bar
+---@type Texture
+local main_spark
+---@type FontString
+local main_left_text
+---@type FontString
+local main_right_text
+---@type Frame|StatusBar|Texture
+local off_bar
+---@type Texture
+local off_spark
+---@type FontString
+local off_left_text
+---@type FontString
+local off_right_text
 
 function target.LoadSettings()
     settings = addon_data.settings.target
@@ -98,35 +116,71 @@ end
 
 function target.OnUpdate(elapsed)
     if settings.enabled and UnitExists("target") then
-        -- Update the main hand swing timer
         target.UpdateMainSwingTimer(elapsed)
-        -- Update the off hand swing timer
         target.UpdateOffSwingTimer(elapsed)
+
+        target.UpdateVisualsOnUpdate()
+    else
+        target.frame:Hide()
     end
-    -- Update the visuals
-    target.UpdateVisualsOnUpdate()
 end
 
 function target.OnAttackSpeedChanged()
-    if UnitExists("target") then
-        -- Update the weapon speed
+    if settings.enabled and UnitExists("target") then
         target.UpdateMainWeaponSpeed()
         target.UpdateOffWeaponSpeed()
-        -- FIXME: Temp fix until I can nail down the divide by zero error
-        if target.main_weapon_speed == 0 then
-            target.main_weapon_speed = 2
-        end
-        if target.off_weapon_speed == 0 then
-            target.off_weapon_speed = 2
-        end
-        -- If the weapon speed changed for either hand then a buff occured and we need to modify the timers
-        if target.main_speed_changed or target.off_speed_changed then
-            local main_multiplier = target.main_weapon_speed / target.prev_main_weapon_speed
-            target.main_swing_timer = target.main_swing_timer * main_multiplier
-            if target.has_offhand then
-                local off_multiplier = (target.off_weapon_speed / target.prev_off_weapon_speed)
-                target.off_swing_timer = target.off_swing_timer * off_multiplier
+
+        if target.mainSpeedChanged or target.offSpeedChanged then
+            target.mainSwingTimer = target.mainSwingTimer *  target.mainSpeed / target.mainSpeedPrev
+            if target.hasOffhand then
+                target.offSwingTimer = target.offSwingTimer * target.offSpeed / target.offSpeedPrev
             end
+        end
+    end
+end
+
+function target.UpdateMainWeaponSpeed()
+    if UnitExists("target") then
+        -- Handle the nil when first selecting target
+        if target.mainSpeed then
+            target.mainSpeedPrev = target.mainSpeed
+        else
+            target.mainSpeedPrev, _ = UnitAttackSpeed("target")
+        end
+        -- Update the weapon speed
+        target.mainSpeed, _ = UnitAttackSpeed("target")
+        if target.mainSpeed ~= target.mainSpeedPrev then
+            target.mainSpeedChanged = true
+        else
+            target.mainSpeedChanged = false
+        end
+        main_bar:SetMinMaxValues(0, target.mainSpeed)
+    end
+end
+
+function target.UpdateOffWeaponSpeed()
+    if UnitExists("target") then
+        -- Handle the nil when first selecting target
+        if target.offSpeed then
+            target.offSpeedPrev = target.offSpeed
+        else
+            _, target.offSpeedPrev = UnitAttackSpeed("target")
+        end
+        -- Update the weapon speed
+        _, target.offSpeed = UnitAttackSpeed("target")
+        -- Check to see if we have an off-hand
+        if (not target.offSpeed) or (target.offSpeed == 0) then
+            target.hasOffhand = false
+        else
+            target.hasOffhand = true
+        end
+        if target.offSpeed ~= target.offSpeedPrev then
+            target.offSpeedChanged = true
+        else
+            target.offSpeedChanged = false
+        end
+        if target.hasOffHand then
+            off_bar:SetMinMaxValues(0, target.offSpeed)
         end
     end
 end
@@ -179,95 +233,99 @@ function target.OnCombatLogUnfiltered(combatInfo)
             -- if swing is below 20%, do nothing.
             -- if swing is above 20%, reduce by 40% of main_weapon_speed
             -- if new swing is below 20%, set to 20% (parry cannot reduce swing timer below 20%)
-            local min_swing_time = target.main_weapon_speed * 0.2
+            local maxParryHaste = target.mainSpeed * 0.8
 
-            if target.main_swing_timer > min_swing_time then
-                target.main_swing_timer = max(target.main_swing_timer - (target.main_weapon_speed * 0.4), min_swing_time)
+            if target.mainSwingTimer < maxParryHaste then
+                target.mainSwingTimer = min(target.mainSwingTimer + target.mainSpeed * 0.4, maxParryHaste)
             end
         end
     end
 end
 
 function target.ResetMainSwingTimer()
-    if UnitExists("target") then
-        target.main_swing_timer = target.main_weapon_speed
-    end
+    target.mainSwingTimer = 0
 end
 
 function target.ResetOffSwingTimer()
-    if target.has_offhand and UnitExists("target") then
-        target.off_swing_timer = target.off_weapon_speed
-    end
+    target.offSwingTimer = 0
 end
 
 function target.ZeroizeSwingTimers()
-    target.main_swing_timer = 0.0001
-    target.off_swing_timer = 0.0001
+    target.mainSwingTimer = target.mainSpeed
+    target.offSwingTimer = target.offSpeed
+end
+
+function target.UpdateMainSparkDisplay()
+    if target.mainSpeedSecret then
+        main_spark:Hide()
+    else
+        if addon_data.settings.appearance.sparks and target.mainSwingTimer < target.mainSpeed then
+            main_spark:Show()
+            local bar_size = min(target.mainSwingTimer * settings.width / target.mainSpeed, settings.width)
+            if settings.fill_empty then
+                main_spark:SetPoint("LEFT", bar_size - 8, 0)
+            else
+                main_spark:SetPoint("RIGHT", -bar_size + 8, 0)
+            end
+        else
+            main_spark:Hide()
+        end
+    end
+end
+
+function target.UpdateOffSparkDisplay()
+    if target.hasOffHand then
+        if target.offSpeedSecret then
+            off_spark:Hide()
+        else
+            if settings.show_offhand and (settings.combined_bar or addon_data.settings.appearance.sparks and target.offSwingTimer < target.offSpeed) then
+                off_spark:Show()
+                local bar_size = min(target.offSwingTimer * settings.width / target.offSpeed, settings.width)
+                if settings.fill_empty then
+                    off_spark:SetPoint("LEFT", bar_size - 8, 0)
+                else
+                    off_spark:SetPoint("RIGHT", -bar_size + 8, 0)
+                end
+            else
+                off_spark:Hide()
+            end
+        end
+    else
+        off_spark:Hide()
+    end
 end
 
 function target.UpdateMainSwingTimer(elapsed)
     if settings.enabled and UnitExists("target") then
-        if target.main_swing_timer > 0 then
-            target.main_swing_timer = target.main_swing_timer - elapsed
-            if target.main_swing_timer < 0 then
-                target.main_swing_timer = 0
-            end
+        local mainSpeed = target.mainSpeed
+
+        target.mainSwingTimer = min(target.mainSwingTimer + elapsed, target.mainSpeed)
+
+        if settings.fill_empty then
+            main_bar:SetValue(target.mainSwingTimer)
+        else
+            main_bar:SetValue(mainSpeed - target.mainSwingTimer)
         end
+        main_right_text:SetText(SimpleRound(target.mainSpeed - target.mainSwingTimer, 0.1))
+
+        target.UpdateMainSparkDisplay()
     end
 end
 
 function target.UpdateOffSwingTimer(elapsed)
-    if settings.enabled and UnitExists("target") then
-        if target.has_offhand then
-            if target.off_swing_timer > 0 then
-                target.off_swing_timer = target.off_swing_timer - elapsed
-                if target.off_swing_timer < 0 then
-                    target.off_swing_timer = 0
-                end
-            end
-        end
-    end
-end
+    if settings.enabled and UnitExists("target") and target.hasOffhand then
+        local offSpeed = target.offSpeed
 
-function target.UpdateMainWeaponSpeed()
-    if UnitExists("target") then
-        -- Handle the nil when first selecting target
-        if target.main_weapon_speed then
-            target.prev_main_weapon_speed = target.main_weapon_speed
-        else
-            target.prev_main_weapon_speed, _ = UnitAttackSpeed("target")
-        end
-        -- Update the weapon speed
-        target.main_weapon_speed, _ = UnitAttackSpeed("target")
-        if target.main_weapon_speed ~= target.prev_main_weapon_speed then
-            target.main_speed_changed = true
-        else
-            target.main_speed_changed = false
-        end
-    end
-end
+        target.offSwingTimer = min(target.offSwingTimer + elapsed, target.offSpeed)
 
-function target.UpdateOffWeaponSpeed()
-    if UnitExists("target") then
-        -- Handle the nil when first selecting target
-        if target.off_weapon_speed then
-            target.prev_off_weapon_speed = target.off_weapon_speed
+        if settings.fill_empty then
+            off_bar:SetValue(target.offSwingTimer)
         else
-            _, target.prev_off_weapon_speed = UnitAttackSpeed("target")
+            off_bar:SetValue(offSpeed - target.offSwingTimer)
         end
-        -- Update the weapon speed
-        _, target.off_weapon_speed = UnitAttackSpeed("target")
-        -- Check to see if we have an off-hand
-        if (not target.off_weapon_speed) or (target.off_weapon_speed == 0) then
-            target.has_offhand = false
-        else
-            target.has_offhand = true
-        end
-        if target.off_weapon_speed ~= target.prev_off_weapon_speed then
-            target.off_speed_changed = true
-        else
-            target.off_speed_changed = false
-        end
+        off_right_text:SetText(SimpleRound(target.offSpeed - target.offSwingTimer, 0.1))
+
+        target.UpdateOffSparkDisplay()
     end
 end
 
@@ -277,69 +335,52 @@ end
 function target.UpdateVisualsOnUpdate()
     local frame = target.frame
     if settings.enabled and UnitExists("target") then
-        frame:Show()
-        local main_speed = target.main_weapon_speed
-        local main_timer = target.main_swing_timer
-        -- FIXME: Handle divide by 0 error
-        if main_speed == 0 then
-            main_speed = 2
+        if not frame:IsShown() then
+            target.UpdateVisualsOnSettingsChange()
         end
+
+        frame:Show()
+        local main_speed = target.mainSpeed
+        local main_timer = target.mainSwingTimer
+
         -- Update the main bars width
         local main_width = math.min(settings.width - (settings.width * (main_timer / main_speed)), settings.width)
         if not settings.fill_empty then
             main_width = settings.width - main_width + 0.001
         end
-        frame.main_bar:SetWidth(main_width)
-        frame.main_spark:SetPoint("TOPLEFT", main_width - 8, 0)
-        if main_width == settings.width or not addon_data.settings.appearance.sparks or main_width == 0.001 then
-            frame.main_spark:Hide()
+        if settings.fill_empty then
+            main_bar:SetValue(main_timer)
+            main_spark:SetPoint("LEFT", main_timer * settings.width / main_speed - 8, 0)
         else
-            frame.main_spark:Show()
+            main_bar:SetValue(main_speed - main_timer)
         end
-        -- Update the main bars text
-        frame.main_left_text:SetText(L"Main-Hand")
-        frame.main_right_text:SetText(tostring(SimpleRound(main_timer, 0.1)))
+        main_spark:SetShown(addon_data.settings.appearance.sparks and main_timer > 0 and main_timer < main_speed)
+        main_right_text:SetText(tostring(SimpleRound(main_timer, 0.1)))
         -- Update the off hand bar
-        if target.has_offhand and settings.show_offhand then
-            frame.off_bar:Show()
-            if settings.show_left_text then
-                frame.off_left_text:Show()
-            else
-                frame.off_left_text:Hide()
-            end
-            if settings.show_right_text then
-                frame.off_right_text:Show()
-            else
-                frame.off_right_text:Hide()
-            end
-            local off_speed = target.off_weapon_speed
-            local off_timer = target.off_swing_timer
-            -- FIXME: Handle divide by 0 error
-            if off_speed == 0 then
-                off_speed = 2
-            end
+        if target.hasOffhand and settings.show_offhand then
+            off_bar:Show()
+            off_left_text:SetShown(settings.show_left_text)
+            off_right_text:SetShown(settings.show_right_text)
+            local off_speed = target.offSpeed
+            local off_timer = target.offSwingTimer
+
             -- Update the off-hand bar's width
             local off_width = math.min(settings.width - (settings.width * (off_timer / off_speed)), settings.width)
             if not settings.fill_empty then
                 off_width = settings.width - off_width + 0.001
             end
-            frame.off_bar:SetWidth(off_width)
-            frame.off_spark:SetPoint("BOTTOMLEFT", off_width - 8, 0)
-            if off_width == settings.width or not addon_data.settings.appearance.sparks or off_width == 0.001 then
-                frame.off_spark:Hide()
-            else
-                frame.off_spark:Show()
-            end
+            off_bar:SetWidth(off_width)
+            off_spark:SetPoint("BOTTOMLEFT", off_width - 8, 0)
+            off_spark:SetShown(addon_data.settings.appearance.sparks and off_timer > 0 and off_timer < off_speed)
             -- Update the off-hand bar's text
-            frame.off_left_text:SetText(L"Off-Hand")
-            frame.off_right_text:SetText(tostring(SimpleRound(off_timer, 0.1)))
+            off_right_text:SetText(tostring(SimpleRound(off_timer, 0.1)))
         else
-            frame.off_bar:Hide()
-            frame.off_left_text:Hide()
-            frame.off_right_text:Hide()
+            off_bar:Hide()
+            off_left_text:Hide()
+            off_right_text:Hide()
         end
         -- Update the frame's appearance based on settings
-        if target.has_offhand and settings.show_offhand then
+        if target.hasOffhand and settings.show_offhand then
             frame:SetHeight((settings.height * 2) + 2)
         else
             frame:SetHeight(settings.height)
@@ -365,45 +406,61 @@ function target.UpdateVisualsOnSettingsChange()
 
         addon_data.appearance.SetupFrame(frame, settings.show_border)
 
-        addon_data.appearance.SetupBar(frame.main_bar, settings.show_border)
-        addon_data.appearance.SetupBar(frame.off_bar, settings.show_border)
+        addon_data.appearance.SetupBar(main_bar, settings.show_border)
+        addon_data.appearance.SetupBar(off_bar, settings.show_border)
 
-        frame.main_bar:SetPoint("TOPLEFT", 0, 0)
-        frame.main_bar:SetHeight(settings.height)
-        frame.main_bar:SetVertexColor(settings.main_r, settings.main_g, settings.main_b, settings.main_a)
+        main_bar:SetStatusBarColor(settings.main_r, settings.main_g, settings.main_b, settings.main_a)
+        off_bar:SetStatusBarColor(settings.off_r, settings.off_g, settings.off_b, settings.off_a)
 
-        frame.off_bar:SetPoint("BOTTOMLEFT", 0, 0)
-        frame.off_bar:SetHeight(settings.height)
-        frame.off_bar:SetVertexColor(settings.off_r, settings.off_g, settings.off_b, settings.off_a)
+        main_bar:SetHeight(settings.height)
+        off_bar:SetHeight(settings.height)
 
-        frame.main_spark:SetSize(16, settings.height)
-        frame.off_spark:SetSize(16, settings.height)
-
-        frame.main_left_text:SetPoint("TOPLEFT", 5, -(settings.height / 2) + (settings.fontsize / 2))
-        frame.main_left_text:SetTextColor(settings.main_text_r, settings.main_text_g, settings.main_text_b, settings.main_text_a)
-        frame.main_left_text:SetFont(addon_data.utils.GetFont(), settings.fontsize)
-        frame.main_right_text:SetPoint("TOPRIGHT", -5, -(settings.height / 2) + (settings.fontsize / 2))
-        frame.main_right_text:SetTextColor(settings.main_text_r, settings.main_text_g, settings.main_text_b, settings.main_text_a)
-        frame.main_right_text:SetFont(addon_data.utils.GetFont(), settings.fontsize)
-
-        frame.off_left_text:SetPoint("BOTTOMLEFT", 5, (settings.height / 2) - (settings.fontsize / 2))
-        frame.off_left_text:SetTextColor(settings.off_text_r, settings.off_text_g, settings.off_text_b, settings.off_text_a)
-        frame.off_left_text:SetFont(addon_data.utils.GetFont(), settings.fontsize)
-        frame.off_right_text:SetPoint("BOTTOMRIGHT", -5, (settings.height / 2) - (settings.fontsize / 2))
-        frame.off_right_text:SetTextColor(settings.off_text_r, settings.off_text_g, settings.off_text_b, settings.off_text_a)
-        frame.off_right_text:SetFont(addon_data.utils.GetFont(), settings.fontsize)
-
-        frame.main_left_text:SetShown(settings.show_left_text)
-        frame.main_right_text:SetShown(settings.show_right_text)
-
-        if settings.show_offhand and target.has_offhand then
-            frame.off_bar:Show()
-            frame.off_left_text:SetShown(settings.show_left_text)
-            frame.off_right_text:SetShown(settings.show_right_text)
+        if settings.fill_empty then
+            main_bar:SetValue(target.mainSwingTimer)
+            if target.hasOffhand then
+                off_bar:SetValue(target.offSwingTimer)
+            end
         else
-            frame.off_bar:Hide()
-            frame.off_left_text:Hide()
-            frame.off_right_text:Hide()
+            main_bar:SetValue(target.mainSpeed - target.mainSwingTimer)
+            if target.hasOffhand then
+                off_bar:SetValue(target.offSpeed - target.offSwingTimer)
+            end
+        end
+
+        main_spark:SetSize(16, settings.height)
+        off_spark:SetSize(16, settings.height)
+
+        target.UpdateMainSparkDisplay()
+        target.UpdateOffSparkDisplay()
+
+        main_left_text:SetPoint("TOPLEFT", 5, -(settings.height / 2) + (settings.fontsize / 2))
+        main_left_text:SetTextColor(settings.main_text_r, settings.main_text_g, settings.main_text_b, settings.main_text_a)
+        main_left_text:SetFont(addon_data.utils.GetFont(), settings.fontsize)
+        main_right_text:SetPoint("TOPRIGHT", -5, -(settings.height / 2) + (settings.fontsize / 2))
+        main_right_text:SetTextColor(settings.main_text_r, settings.main_text_g, settings.main_text_b, settings.main_text_a)
+        main_right_text:SetFont(addon_data.utils.GetFont(), settings.fontsize)
+
+        main_left_text:SetShown(settings.show_left_text)
+        main_right_text:SetShown(settings.show_right_text)
+
+        off_left_text:SetPoint("BOTTOMLEFT", 5, (settings.height / 2) - (settings.fontsize / 2))
+        off_left_text:SetTextColor(settings.off_text_r, settings.off_text_g, settings.off_text_b, settings.off_text_a)
+        off_left_text:SetFont(addon_data.utils.GetFont(), settings.fontsize)
+        off_right_text:SetPoint("BOTTOMRIGHT", -5, (settings.height / 2) - (settings.fontsize / 2))
+        off_right_text:SetTextColor(settings.off_text_r, settings.off_text_g, settings.off_text_b, settings.off_text_a)
+        off_right_text:SetFont(addon_data.utils.GetFont(), settings.fontsize)
+
+        off_left_text:SetShown(settings.show_left_text)
+        off_right_text:SetShown(settings.show_right_text)
+
+        if settings.show_offhand and target.hasOffhand then
+            off_bar:Show()
+            off_left_text:SetShown(settings.show_left_text)
+            off_right_text:SetShown(settings.show_right_text)
+        else
+            off_bar:Hide()
+            off_left_text:Hide()
+            off_right_text:Hide()
         end
     else
         frame:Hide()
@@ -419,7 +476,7 @@ end
 function target.OnFrameDragStop()
     local frame = target.frame
     frame:StopMovingOrSizing()
-    point, _, rel_point, x_offset, y_offset = frame:GetPoint()
+    local point, _, rel_point, x_offset, y_offset = frame:GetPoint()
     if x_offset < 20 and x_offset > -20 then
         x_offset = 0
     end
@@ -442,36 +499,66 @@ function target.InitializeVisuals()
     frame:SetScript("OnDragStop", target.OnFrameDragStop)
 
     -- Create the main hand bar
-    frame.main_bar = frame:CreateTexture(nil,"ARTWORK")
+    frame.main_bar = CreateFrame("StatusBar", nil, frame)
+    main_bar = frame.main_bar
+    main_bar:SetPoint("TOP")
+    main_bar:SetPoint("LEFT")
+    main_bar:SetPoint("RIGHT")
+    main_bar:SetMinMaxValues(0, target.mainSpeed)
+
     -- Create the main spark
     frame.main_spark = frame:CreateTexture(nil,"OVERLAY")
-    frame.main_spark:SetTexture('Interface/AddOns/WeaponSwingTimer/Shared/images/Spark')
+    main_spark = frame.main_spark
+    main_spark:SetPoint("TOP")
+    main_spark:SetTexture('Interface/AddOns/WeaponSwingTimer/Shared/images/Spark')
+
+    main_bar.textFrame = CreateFrame("Frame", nil, main_bar)
+    main_bar.textFrame:SetFrameLevel(5)
+    main_bar.textFrame:SetAllPoints()
     -- Create the main hand bar left text
-    frame.main_left_text = frame:CreateFontString(nil, "OVERLAY")
-    frame.main_left_text:SetFont(addon_data.utils.GetFont(), settings.fontsize)
-    frame.main_left_text:SetJustifyV("MIDDLE")
-    frame.main_left_text:SetJustifyH("LEFT")
+    main_bar.left_text = main_bar.textFrame:CreateFontString(nil, "OVERLAY")
+    main_left_text = main_bar.left_text
+    main_left_text:SetFont(addon_data.utils.GetFont(), settings.fontsize)
+    main_left_text:SetText(L"Main-Hand")
+    main_left_text:SetJustifyV("MIDDLE")
+    main_left_text:SetJustifyH("LEFT")
     -- Create the main hand bar right text
-    frame.main_right_text = frame:CreateFontString(nil, "OVERLAY")
-    frame.main_right_text:SetFont(addon_data.utils.GetFont(), settings.fontsize)
-    frame.main_right_text:SetJustifyV("MIDDLE")
-    frame.main_right_text:SetJustifyH("RIGHT")
+    main_bar.right_text = main_bar.textFrame:CreateFontString(nil, "OVERLAY")
+    main_right_text = main_bar.right_text
+    main_right_text:SetFont(addon_data.utils.GetFont(), settings.fontsize)
+    main_right_text:SetJustifyV("MIDDLE")
+    main_right_text:SetJustifyH("RIGHT")
+
     -- Create the off hand bar
-    frame.off_bar = frame:CreateTexture(nil,"ARTWORK")
+    frame.off_bar = CreateFrame("StatusBar", nil, frame)
+    off_bar = frame.off_bar
+    off_bar:SetPoint("LEFT")
+    off_bar:SetPoint("RIGHT")
+    off_bar:SetPoint("BOTTOM")
+    off_bar:SetMinMaxValues(0, target.offSpeed)
     -- Create the off spark
     frame.off_spark = frame:CreateTexture(nil,"OVERLAY")
-    frame.off_spark:SetTexture('Interface/AddOns/WeaponSwingTimer/Shared/images/Spark')
+    off_spark = frame.off_spark
+    off_spark:SetPoint("BOTTOM")
+    off_spark:SetTexture('Interface/AddOns/WeaponSwingTimer/Shared/images/Spark')
+
+    off_bar.textFrame = CreateFrame("Frame", nil, off_bar)
+    off_bar.textFrame:SetFrameLevel(5)
+    off_bar.textFrame:SetAllPoints()
     -- Create the off hand bar left text
-    frame.off_left_text = frame:CreateFontString(nil, "OVERLAY")
-    frame.off_left_text:SetFont(addon_data.utils.GetFont(), settings.fontsize)
-    frame.off_left_text:SetJustifyV("MIDDLE")
-    frame.off_left_text:SetJustifyH("LEFT")
+    off_bar.left_text = off_bar.textFrame:CreateFontString(nil, "OVERLAY")
+    off_left_text = off_bar.left_text
+    off_left_text:SetFont(addon_data.utils.GetFont(), settings.fontsize)
+    off_left_text:SetText(L"Off-Hand")
+    off_left_text:SetJustifyV("MIDDLE")
+    off_left_text:SetJustifyH("LEFT")
     -- Create the off hand bar right text
-    frame.off_right_text = frame:CreateFontString(nil, "OVERLAY")
-    frame.off_right_text:SetFont(addon_data.utils.GetFont(), settings.fontsize)
-    frame.off_right_text:SetJustifyV("MIDDLE")
-    frame.off_right_text:SetJustifyH("RIGHT")
-    -- Show it off
+    off_bar.right_text = off_bar.textFrame:CreateFontString(nil, "OVERLAY")
+    off_right_text = off_bar.right_text
+    off_right_text:SetFont(addon_data.utils.GetFont(), settings.fontsize)
+    off_right_text:SetJustifyV("MIDDLE")
+    off_right_text:SetJustifyH("RIGHT")
+
     target.UpdateVisualsOnSettingsChange()
     target.UpdateVisualsOnUpdate()
     frame:Show()

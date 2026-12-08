@@ -24,7 +24,7 @@ function hunter.OnUnitSpellCastSucceeded(unit, spellID)
             hunter.FeignDeath()
         elseif AIMED_IDS[spellID] then
             hunter.ResetShotTimer()
-            hunter.shot_timer = hunter.auto_cast_time
+            hunter.shotTimer = hunter.autoCastSpeed
         end
     end
 end
@@ -32,7 +32,7 @@ end
 function hunter.OnPlayerSwing(swingDuration)
     hunter.FeignFullReset = false
     hunter.last_shot_time = GetTime()
-    hunter.UpdateRangedSpeed(swingDuration)
+    hunter.SetRangedSpeed(swingDuration)
     hunter.ResetShotTimer()
     hunter.casting_auto = false
 end

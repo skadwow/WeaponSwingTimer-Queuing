@@ -41,3 +41,9 @@ function frame:PLAYER_TARGET_CHANGED()
     queuing.OnPlayerTargetChanged()
     target.OnPlayerTargetChanged()
 end
+
+function frame:UNIT_SPELLCAST_SENT(unitTarget, _, _, spellID)
+    if unitTarget == "player" then
+        queuing.OnUnitSpellCastSent(unitTarget, spellID)
+    end
+end

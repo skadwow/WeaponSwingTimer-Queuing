@@ -13,7 +13,6 @@ addon_data.hunter           = hunter
 
 local player                = addon_data.player
 
-local GetSpellLines         = addon_data.spells.GetSpellLines
 local GetSpellIDs           = addon_data.spells.GetSpellIDs
 local GetWeaponSpeed        = addon_data.utils.GetWeaponSpeed
 local SimpleRound           = addon_data.utils.SimpleRound
@@ -52,9 +51,9 @@ local PLAYER_IS_RANGED      = player.isRanged
 --- Initializing variables for calculations and function calls
 hunter.shooting = false
 -- added check below for range speed to default 3 on initialize 
-hunter.range_speed = 3
-hunter.auto_cast_time = 0.52
-hunter.shot_timer = 0.52
+hunter.rangeSpeed = 3
+hunter.autoCastSpeed = 0.52
+hunter.shotTimer = 0.52
 hunter.last_shot_time = GetTime()
 hunter.auto_shot_ready = true
 hunter.FeignStatus = false
@@ -119,16 +118,22 @@ end
 --[[====================================== LOGIC RELATED =======================================]]--
 --[[============================================================================================]]--
 
+function hunter.OnPlayerLogin()
+    hunter.base_speed = GetWeaponSpeed(INVSLOT_RANGED)
+    hunter.UpdateRangedSpeed()
+end
+
 -- Replaced update info with this instead, checking weapon id every time inventory is changed for simplicity
 function hunter.OnInventoryChange()
     hunter.base_speed = GetWeaponSpeed(INVSLOT_RANGED)
+    hunter.UpdateRangedSpeed()
 end
 
 --- Reset Swing Timer unhasted separately due to feign and other spells
 function hunter.FeignDeath()
     hunter.last_shot_time = GetTime()
     if not hunter.FeignFullReset then
-        hunter.range_speed = GetWeaponSpeed(INVSLOT_RANGED) + 0.15
+        hunter.rangeSpeed = GetWeaponSpeed(INVSLOT_RANGED) + 0.15
         hunter.FeignFullReset = true
     end
     hunter.ResetShotTimer()
@@ -138,56 +143,56 @@ end
 function hunter.ResetShotTimer()
     -- The timer is reset to either the auto cast time or the difference between the time since the last shot and the current time depending on which is larger
     local curr_time = GetTime()
-    local range_speed = hunter.range_speed
+    local range_speed = hunter.rangeSpeed
 
-    if (curr_time + 0.05 - hunter.last_shot_time) > (range_speed - hunter.auto_cast_time) then
-        hunter.shot_timer = hunter.auto_cast_time
+    if (curr_time + 0.05 - hunter.last_shot_time) > (range_speed - hunter.autoCastSpeed) then
+        hunter.shotTimer = hunter.autoCastSpeed
         hunter.auto_shot_ready = true
 
     elseif curr_time ~= hunter.last_shot_time and not hunter.casting then
-        hunter.shot_timer = curr_time - hunter.last_shot_time
+        hunter.shotTimer = curr_time - hunter.last_shot_time
         hunter.auto_shot_ready = false
 
     elseif hunter.casting then
         if (curr_time - hunter.last_shot_time) > (3 * hunter.range_cast_speed_modifer) then
-            hunter.shot_timer = hunter.auto_cast_time
+            hunter.shotTimer = hunter.autoCastSpeed
         end
     else
-        hunter.shot_timer = range_speed
+        hunter.shotTimer = range_speed
         hunter.auto_shot_ready = false
     end
 end
 
 function hunter.UpdateAutoShotTimer(elapsed)
     local curr_time = GetTime()
-    local shot_timer = hunter.shot_timer
+    local shot_timer = hunter.shotTimer
 
-    local preUpdateTimer = hunter.shot_timer
+    local preUpdateTimer = hunter.shotTimer
 
-    if hunter.shot_timer <= 0 then
-        hunter.shot_timer = 0
+    if hunter.shotTimer <= 0 then
+        hunter.shotTimer = 0
     else
-        hunter.shot_timer = shot_timer - elapsed
+        hunter.shotTimer = shot_timer - elapsed
     end
     if PLAYER_CLASS == "HUNTER" then
         hunter.UpdateRangeCastSpeedModifier()
-        hunter.auto_cast_time = 0.52 * hunter.range_cast_speed_modifer
+        hunter.autoCastSpeed = 0.52 * hunter.range_cast_speed_modifer
     else
-        hunter.auto_cast_time = 0.52
+        hunter.autoCastSpeed = 0.52
     end
 
     -- If the player moved then the timer resets
     if player.isMoving or hunter.casting then
-        if hunter.shot_timer <= hunter.auto_cast_time then
-            hunter.shot_timer = hunter.auto_cast_time
+        if hunter.shotTimer <= hunter.autoCastSpeed then
+            hunter.shotTimer = hunter.autoCastSpeed
         end
     end
     -- If the shot timer is less than the auto cast time then the auto shot is ready
-    if hunter.shot_timer <= hunter.auto_cast_time then
+    if hunter.shotTimer <= hunter.autoCastSpeed then
         hunter.auto_shot_ready = true
         -- If we are not shooting then the timer should be reset
         if not hunter.shooting then
-            hunter.shot_timer = hunter.auto_cast_time
+            hunter.shotTimer = hunter.autoCastSpeed
         end
     else
         hunter.auto_shot_ready = false
@@ -197,27 +202,33 @@ function hunter.UpdateAutoShotTimer(elapsed)
         hunter.spell_GCD = 1.5 - (curr_time - hunter.spell_GCD_Time)
     end
 
-    if hunter.shot_timer == preUpdateTimer then
+    if hunter.shotTimer == preUpdateTimer then
         idleTime = idleTime + elapsed
     else
         idleTime = 0
     end
 end
 
-function hunter.UpdateRangedSpeed(attackSpeed)
+function hunter.UpdateRangedSpeed()
     if hunter.base_speed == 1 then
         hunter.base_speed = GetWeaponSpeed(INVSLOT_RANGED)
-    else
-        hunter.range_cast_speed_modifer = attackSpeed / hunter.base_speed
     end
 
-    if attackSpeed ~= hunter.range_speed then
+    local speed, _, _, _, _, _ = UnitRangedDamage("player")
+
+    if not issecretvalue(speed) then
+        hunter.SetRangedSpeed(speed)
+    end
+end
+
+function hunter.SetRangedSpeed(speed)
+    hunter.range_cast_speed_modifer = speed / hunter.base_speed
+    if speed ~= hunter.rangeSpeed then
         if not hunter.auto_shot_ready then
-            hunter.shot_timer = hunter.shot_timer * (attackSpeed / hunter.range_speed)
+            hunter.shotTimer = hunter.shotTimer * (speed / hunter.rangeSpeed)
         end
-        hunter.range_speed = attackSpeed
+        hunter.rangeSpeed = speed
     end
-
     hunter.UpdateStatusBarBounds()
 end
 
@@ -225,13 +236,16 @@ function hunter.UpdateStatusBarBounds()
     if not hunter.frame then return end
 
     if settings.one_bar then
-        hunter.frame.shot_bar:SetMinMaxValues(0, hunter.range_speed)
-        hunter.frame.multishot_clip_bar:SetMinMaxValues(0, hunter.range_speed)
-        hunter.frame.auto_shot_cast_bar:SetMinMaxValues(0, hunter.range_speed)
+        hunter.frame.shot_bar:SetMinMaxValues(0, hunter.rangeSpeed)
+        hunter.frame.multishot_clip_bar:SetMinMaxValues(0, hunter.rangeSpeed)
+        hunter.frame.auto_shot_cast_bar:SetMinMaxValues(0, hunter.rangeSpeed)
     else
-        hunter.frame.shot_bar:SetMinMaxValues(hunter.auto_cast_time, hunter.range_speed)
-        hunter.frame.multishot_clip_bar:SetMinMaxValues(hunter.auto_cast_time, hunter.range_speed)
-        hunter.frame.auto_shot_cast_bar:SetMinMaxValues(0, hunter.auto_cast_time)
+        if hunter.auto_shot_ready and hunter.shotTimer <= hunter.autoCastSpeed then
+            hunter.frame.shot_bar:SetMinMaxValues(0, hunter.autoCastSpeed)
+        else
+            hunter.frame.shot_bar:SetMinMaxValues(hunter.autoCastSpeed, hunter.rangeSpeed)
+        end
+        hunter.frame.multishot_clip_bar:SetMinMaxValues(0, hunter.rangeSpeed)
     end
 end
 
@@ -315,8 +329,8 @@ function hunter.OnUnitSpellCastFailedQuiet(unit, spellID)
     local curr_time = GetTime()
     if settings.show_autoshot_delay_timer and unit == "player" and hunter.is_spell_auto_shot(spellID) then
         if not hunter.casting and hunter.shooting 
-        and (curr_time - hunter.last_shot_time) > (hunter.range_speed - hunter.auto_cast_time) then
-            hunter.shot_timer = hunter.auto_cast_time + 0.5
+        and (curr_time - hunter.last_shot_time) > (hunter.rangeSpeed - hunter.autoCastSpeed) then
+            hunter.shotTimer = hunter.autoCastSpeed + 0.5
         end
     end
 end
@@ -325,58 +339,80 @@ end
 --[[===================================== VISUALS RELATED ======================================]]--
 --[[============================================================================================]]--
 
+local isShooting = false
+
 function hunter.UpdateVisualsOnUpdate()
     local frame = hunter.frame
-    local range_speed = hunter.range_speed
-    local shot_timer = hunter.shot_timer
-    local auto_cast_time = hunter.auto_cast_time
+    local rangeSpeed = hunter.rangeSpeed
+    local shotTimer = hunter.shotTimer
+    local autoCastSpeed = hunter.autoCastSpeed
 
     if settings.enabled then
-        frame.shot_bar_text:SetText(tostring(SimpleRound(shot_timer, 0.1)))
+        frame.shot_bar_text:SetText(tostring(SimpleRound(shotTimer, 0.1)))
         if player.inCombat or hunter.shooting or hunter.casting_shot then
             frame:SetAlpha(settings.in_combat_alpha)
         else
             frame:SetAlpha(settings.ooc_alpha)
         end
-        if not settings.one_bar then
-            if hunter.auto_shot_ready and shot_timer < auto_cast_time then
-                frame.shot_bar:Hide()
-                frame.multishot_clip_bar:Hide()
-                frame.auto_shot_cast_bar:SetValue(auto_cast_time - shot_timer)
-                frame.auto_shot_cast_bar:Show()
-            else
-                if hunter.spell_GCD > 0.5 then
-                    frame.shot_bar:SetStatusBarColor(0.8, 0.64, 0, 1)
-                else
-                    frame.shot_bar:SetStatusBarColor(settings.cooldown_r, settings.cooldown_g, settings.cooldown_b, settings.cooldown_a)
-                end
-                frame.shot_bar:SetValue(shot_timer)
-                frame.shot_bar:Show()
-                frame.multishot_clip_bar:SetValue(0.5 * hunter.range_cast_speed_modifer)
-                frame.multishot_clip_bar:SetShown(addon_data.settings.castbar.show_multishot_clip_bar)
-                frame.auto_shot_cast_bar:Hide()
-            end
-        else
+        if settings.one_bar then
             if hunter.spell_GCD > 0.2 then
                 frame.shot_bar:SetStatusBarColor(0.8, 0.64, 0, 1)
             else
                 frame.shot_bar:SetStatusBarColor(settings.cooldown_r, settings.cooldown_g, settings.cooldown_b, settings.cooldown_a)
             end
-            frame.auto_shot_cast_bar:SetValue(auto_cast_time)
-            frame.shot_bar:SetValue(range_speed - shot_timer)
+            frame.auto_shot_cast_bar:SetValue(autoCastSpeed)
+            frame.shot_bar:SetValue(rangeSpeed - shotTimer)
+            local offset = shotTimer * settings.width / rangeSpeed
+            frame.rightSpark:SetPoint("RIGHT", frame, "RIGHT", -offset + 8, 0)
+        else
+            if hunter.auto_shot_ready and shotTimer <= autoCastSpeed then
+                if not isShooting then
+                    isShooting = true
+                    frame.shot_bar:SetStatusBarColor(settings.auto_cast_r, settings.auto_cast_g, settings.auto_cast_b, settings.auto_cast_a)
+                    frame.shot_bar:SetMinMaxValues(0, autoCastSpeed)
+                    if not addon_data.utils.IsForeverWow() then
+                        frame.multishot_clip_bar:Hide()
+                    end
+                end
+
+                local autoCastTimer = autoCastSpeed - shotTimer
+                frame.shot_bar:SetValue(autoCastTimer)
+
+                local offset = autoCastTimer / 2 * settings.width / autoCastSpeed
+                frame.leftSpark:SetPoint("LEFT", frame, "CENTER", -offset - 8, 0)
+                frame.rightSpark:SetPoint("RIGHT", frame, "CENTER", offset + 8, 0)
+            else
+                if isShooting then
+                    isShooting = false
+                    frame.shot_bar:SetMinMaxValues(autoCastSpeed, rangeSpeed)
+                    if not addon_data.utils.IsForeverWow() then
+                        frame.multishot_clip_bar:SetValue(0.5 * hunter.range_cast_speed_modifer + hunter.autoCastSpeed)
+                        frame.multishot_clip_bar:SetShown(player.class == "HUNTER" and addon_data.settings.castbar.show_multishot_clip_bar)
+                    end
+                end
+
+                if hunter.spell_GCD > 0.5 then
+                    frame.shot_bar:SetStatusBarColor(0.8, 0.64, 0, 1)
+                else
+                    frame.shot_bar:SetStatusBarColor(settings.cooldown_r, settings.cooldown_g, settings.cooldown_b, settings.cooldown_a)
+                end
+                frame.shot_bar:SetValue(shotTimer)
+
+                local offset = (shotTimer - autoCastSpeed) / 2 * settings.width / (rangeSpeed - autoCastSpeed)
+                frame.leftSpark:SetPoint("LEFT", frame, "CENTER", -offset - 8, 0)
+                frame.rightSpark:SetPoint("RIGHT", frame, "CENTER", offset + 8, 0)
+            end
         end
 
         if not hunter.shooting and settings.fade_when_idle then
             if idleTime < IDLE_THRESHOLD then
                 if fadingState > 0 then
                     fadingState = 0
-                    --frame:SetAlpha(player.inCombat and settings.in_combat_alpha or settings.ooc_alpha)
                 end
             else
                 if fadingState == 0 then
                     fadingState = 1
                 elseif fadingState == 1 then
-                    --local settingsAlpha = player.inCombat and settings.in_combat_alpha or settings.ooc_alpha
                     local fadeTime = idleTime - IDLE_THRESHOLD
                     local fadePercent = max(1 - fadeTime / FADE_DURATION, 0)
                     frame:SetAlpha(fadePercent * frame:GetAlpha())
@@ -404,34 +440,33 @@ function hunter.UpdateVisualsOnSettingsChange()
 
         addon_data.appearance.SetupFrame(frame, settings.show_border)
 
-        frame.auto_shot_cast_bar:SetStatusBarColor(settings.auto_cast_r, settings.auto_cast_g, settings.auto_cast_b, settings.auto_cast_a)
 
-        if not settings.one_bar then
-            addon_data.appearance.SetupBar(frame.shot_bar, settings.show_border, "Bidirectional")
-            addon_data.appearance.SetupBar(frame.auto_shot_cast_bar, settings.show_border, "Bidirectional")
-            addon_data.appearance.SetupBar(frame.multishot_clip_bar, false, "Bidirectional")
-
-            frame.shot_bar:SetFillStyle(Enum.StatusBarFillStyle.Center)
-            frame.multishot_clip_bar:SetFillStyle(Enum.StatusBarFillStyle.Center)
-            frame.auto_shot_cast_bar:SetFillStyle(Enum.StatusBarFillStyle.Center)
-
-            frame.multishot_clip_bar:SetValue(0.5 * hunter.range_cast_speed_modifer)
-        else
+        if settings.one_bar then
             addon_data.appearance.SetupBar(frame.shot_bar, settings.show_border)
             addon_data.appearance.SetupBar(frame.auto_shot_cast_bar, settings.show_border)
             addon_data.appearance.SetupBar(frame.multishot_clip_bar, false)
 
             frame.shot_bar:SetFillStyle(Enum.StatusBarFillStyle.Standard)
             frame.multishot_clip_bar:SetFillStyle(Enum.StatusBarFillStyle.Reverse)
-            frame.auto_shot_cast_bar:SetFillStyle(Enum.StatusBarFillStyle.Reverse)
 
-            frame.multishot_clip_bar:SetValue(0.5 * hunter.range_cast_speed_modifer + hunter.auto_cast_time)
-            frame.auto_shot_cast_bar:SetValue(hunter.auto_cast_time)
+            frame.multishot_clip_bar:SetValue(0.5 * hunter.range_cast_speed_modifer + hunter.autoCastSpeed)
+
+            frame.auto_shot_cast_bar:SetStatusBarColor(settings.auto_cast_r, settings.auto_cast_g, settings.auto_cast_b, settings.auto_cast_a)
+            frame.auto_shot_cast_bar:SetValue(hunter.autoCastSpeed)
+            frame.auto_shot_cast_bar:Show()
+        else
+            addon_data.appearance.SetupBar(frame.shot_bar, settings.show_border, "Bidirectional")
+            addon_data.appearance.SetupBar(frame.multishot_clip_bar, false, "Bidirectional")
+
+            frame.shot_bar:SetFillStyle(Enum.StatusBarFillStyle.Center)
+            frame.multishot_clip_bar:SetFillStyle(Enum.StatusBarFillStyle.Center)
+
+            frame.multishot_clip_bar:SetValue(0.5 * hunter.range_cast_speed_modifer + hunter.autoCastSpeed)
+            frame.auto_shot_cast_bar:Hide()
         end
 
         frame.shot_bar:SetStatusBarColor(settings.cooldown_r, settings.cooldown_g, settings.cooldown_b, settings.cooldown_a)
         frame.multishot_clip_bar:SetStatusBarColor(addon_data.settings.castbar.clip_r, addon_data.settings.castbar.clip_g, addon_data.settings.castbar.clip_b, addon_data.settings.castbar.clip_a)
-        frame.auto_shot_cast_bar:SetStatusBarColor(settings.auto_cast_r, settings.auto_cast_g, settings.auto_cast_b, settings.auto_cast_a)
 
         frame.leftSpark:SetHeight(settings.height)
         frame.leftSpark:SetShown(not settings.one_bar and addon_data.settings.appearance.sparks)
@@ -442,7 +477,7 @@ function hunter.UpdateVisualsOnSettingsChange()
         frame.shot_bar_text:SetTextColor(1.0, 1.0, 1.0, 1.0)
         frame.shot_bar_text:SetFont(addon_data.utils.GetFont(), settings.fontsize)
 
-        frame.multishot_clip_bar:SetShown(addon_data.settings.castbar.show_multishot_clip_bar)
+        frame.multishot_clip_bar:SetShown(not addon_data.utils.IsForeverWow() and addon_data.settings.castbar.show_multishot_clip_bar)
         frame.shot_bar_text:SetShown(settings.show_text)
 
         hunter.UpdateStatusBarBounds()
@@ -488,11 +523,12 @@ function hunter.InitializeVisuals()
 
     -- Create the shot bar
     frame.shot_bar = CreateFrame("StatusBar", nil, frame)
-    frame.shot_bar:SetMinMaxValues(0, hunter.range_speed)
+    frame.shot_bar:SetMinMaxValues(0, hunter.rangeSpeed)
     frame.shot_bar:SetAllPoints()
+    frame.shot_bar:SetFrameLevel(3)
 
     frame.textFrame = CreateFrame("Frame", nil, frame)
-    frame.textFrame:SetFrameLevel(3)
+    frame.textFrame:SetFrameLevel(10)
     frame.textFrame:SetAllPoints()
 
     -- Create the shot bar text
@@ -501,22 +537,28 @@ function hunter.InitializeVisuals()
     frame.shot_bar_text:SetJustifyV("MIDDLE")
     frame.shot_bar_text:SetJustifyH("CENTER")
 
-    frame.leftSpark = frame:CreateTexture(nil, "OVERLAY")
+    frame.sparkFrame = CreateFrame("Frame", nil, frame)
+    frame.sparkFrame:SetFrameLevel(5)
+    frame.sparkFrame:SetAllPoints()
+
+    frame.leftSpark = frame.sparkFrame:CreateTexture(nil, "OVERLAY")
     frame.leftSpark:SetTexture("Interface/AddOns/WeaponSwingTimer/Shared/images/Spark")
-    frame.leftSpark:SetPoint("LEFT", frame.shot_bar, -8, 0)
     frame.leftSpark:SetSize(16, settings.height)
 
-    frame.rightSpark = frame:CreateTexture(nil, "OVERLAY")
+    frame.rightSpark = frame.sparkFrame:CreateTexture(nil, "OVERLAY")
     frame.rightSpark:SetTexture("Interface/AddOns/WeaponSwingTimer/Shared/images/Spark")
-    frame.rightSpark:SetPoint("RIGHT", frame.shot_bar, 8, 0)
     frame.rightSpark:SetSize(16, settings.height)
 
     -- Create the multishot clip bar
     frame.multishot_clip_bar = CreateFrame("StatusBar", nil, frame)
     frame.multishot_clip_bar:SetAllPoints()
+    frame.multishot_clip_bar:SetFrameLevel(4)
     -- Create the auto shot cast bar indicator
     frame.auto_shot_cast_bar = CreateFrame("StatusBar", nil, frame)
+    frame.auto_shot_cast_bar:SetFillStyle(Enum.StatusBarFillStyle.Reverse)
     frame.auto_shot_cast_bar:SetAllPoints()
+    frame.auto_shot_cast_bar:SetFrameLevel(2)
+    frame.auto_shot_cast_bar:Hide()
     -- Show it off
     hunter.UpdateVisualsOnSettingsChange()
     hunter.UpdateVisualsOnUpdate()
