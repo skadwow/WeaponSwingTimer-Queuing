@@ -8,6 +8,9 @@ local castbar               = addon_data.castbar
 
 local PLAYER_GUID           = addon_data.player.guid
 
+local MULTI_SHOT_IDS        = addon_data.spells.GetSpellIDs(L"Multi-Shot")
+local AIMED_SHOT_IDS        = addon_data.spells.GetSpellIDs(L"Aimed Shot")
+
 local PUSHBACK_EVENTS       = {
     ["SWING_DAMAGE"]            = true,
     ["ENVIRONMENTAL_DAMAGE"]    = true,
@@ -25,7 +28,7 @@ function castbar.OnCombatLogUnfiltered(combatInfo)
         if subevent == "SPELL_CAST_START" then
             local spellID = combatInfo[12]
             addon_data.hunter.FeignStatus = false
-            if castbar.is_spell_multi_shot(spellID) or castbar.is_spell_aimed_shot(spellID) then
+            if MULTI_SHOT_IDS[spellID] or AIMED_SHOT_IDS[spellID] then
                 castbar.StartCastingSpell(spellID)
             end
         end

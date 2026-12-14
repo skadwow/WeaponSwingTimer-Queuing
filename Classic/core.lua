@@ -12,26 +12,20 @@ local queuing               = addon_data.queuing
 local target                = addon_data.target
 local utils                 = addon_data.utils
 
+local PLAYER_IS_HUNTER      = addon_data.player.class == "HUNTER"
+
 local frame                 = core.core_frame
 tinsert(core.events, "COMBAT_LOG_EVENT_UNFILTERED")
 
-if player.isRanged then
-    function frame:COMBAT_LOG_EVENT_UNFILTERED()
-        local combatInfo = {C_CombatLog.GetCurrentEventInfo()}
+function frame:COMBAT_LOG_EVENT_UNFILTERED()
+    local combatInfo = {C_CombatLog.GetCurrentEventInfo()}
 
-        queuing.OnCombatLogUnfiltered(combatInfo)
-        player.OnCombatLogUnfiltered(combatInfo)
-        target.OnCombatLogUnfiltered(combatInfo)
-        hunter.OnCombatLogUnfiltered(combatInfo)
+    queuing.OnCombatLogUnfiltered(combatInfo)
+    player.OnCombatLogUnfiltered(combatInfo)
+    target.OnCombatLogUnfiltered(combatInfo)
+    hunter.OnCombatLogUnfiltered(combatInfo)
+    if PLAYER_IS_HUNTER then
         castbar.OnCombatLogUnfiltered(combatInfo)
-    end
-else
-    function frame:COMBAT_LOG_EVENT_UNFILTERED()
-        local combatInfo = {C_CombatLog.GetCurrentEventInfo()}
-
-        queuing.OnCombatLogUnfiltered(combatInfo)
-        player.OnCombatLogUnfiltered(combatInfo)
-        target.OnCombatLogUnfiltered(combatInfo)
     end
 end
 
@@ -44,6 +38,7 @@ end
 
 function frame:UNIT_SPELLCAST_SENT(unitTarget, _, _, spellID)
     if unitTarget == "player" then
+        hunter.OnUnitSpellCastSent(spellID)
         queuing.OnUnitSpellCastSent(unitTarget, spellID)
     end
 end

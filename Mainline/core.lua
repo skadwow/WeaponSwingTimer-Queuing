@@ -27,8 +27,9 @@ do
     local INACTIVE              = Enum.AddOnRestrictionState.Inactive
 
     function frame:ADDON_RESTRICTION_STATE_CHANGED(type, state)
-        if type == COMBAT and state == INACTIVE then
-            if UnitAttackSpeed("player") ~= 0 then
+        if state == INACTIVE then
+            local attackSpeed = UnitAttackPower("player")
+            if not issecretvalue(attackSpeed) and attackSpeed ~= 0 then
                 player.OnAttackSpeedChanged()
             end
         end
@@ -42,9 +43,12 @@ do
 
     function frame:PLAYER_SWING(swingDuration, swingType)
         if swingType == MAINHAND then
+            utils.DebugPrint("MAINHAND")
             player.OnPlayerSwingMainHand(swingDuration)
             queuing.OnPlayerSwingMainHand()
+            hunter.shotTimer = player.rangedSpeed + hunter.shootSpeed
         elseif swingType == OFFHAND then
+            utils.DebugPrint("OFFHAND")
             player.OnPlayerSwingOffHand(swingDuration)
         elseif swingType == RANGED then
             hunter.OnPlayerSwing(swingDuration)
@@ -53,7 +57,6 @@ do
 end
 
 function frame:PLAYER_TARGET_CHANGED()
-    utils.DebugPrint("PLAYER_TARGET_CHANGED")
     player.OnPlayerTargetChanged()
     queuing.OnPlayerTargetChanged()
 end
@@ -70,6 +73,7 @@ end
 function frame:UNIT_SPELLCAST_SENT(unitTarget, _, _, spellID)
     if unitTarget == "player" then
         queuing.OnUnitSpellCastSent(unitTarget, spellID)
+        hunter.OnUnitSpellCastSent(spellID)
         castbar.OnUnitSpellCastSent(spellID)
     end
 end

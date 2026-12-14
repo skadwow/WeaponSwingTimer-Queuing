@@ -196,7 +196,8 @@ function player.OnCombatLogUnfiltered(combatInfo)
         elseif AURA_EVENTS[subevent] then
             local spellID = combatInfo[12]
             if IsSpeedAura(spellID) then
-                player.tsPrevAura = GetTimePreciseSec()
+                player.tsPrevAuraMain = GetTimePreciseSec()
+                player.tsPrevAuraOff = player.tsPrevAuraMain
             end
             if player.isDruid and IsShapeshiftAura(spellID) then
                 player.isShifting = true
@@ -213,7 +214,7 @@ function player.OnCombatLogUnfiltered(combatInfo)
             if player.mainSwingTimer < maxParryHaste then
                 local ts = GetTimePreciseSec()
                 player.mainSwingTimer = min(player.mainSwingTimer + player.mainSpeed * 0.4, maxParryHaste)
-                if player.tsPrevSpeed < player.tsPrevAura then
+                if player.tsPrevSpeed < player.tsPrevAuraMain then
                     player.tsPrevParry = ts
                 else
                     player.tsPrevMhSwing = ts - player.mainSwingTimer

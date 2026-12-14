@@ -25,30 +25,8 @@ local SHOT_SPELL_IDS        = GetSpellLines(
 
 local MULTI_SHOT_IDS        = GetSpellIDs(L"Multi-Shot")
 local AIMED_SHOT_IDS        = GetSpellIDs(L"Aimed Shot")
-local STEADY_SHOT_IDS       = GetSpellIDs(L"Steady Shot")
 local AUTO_SHOT_IDS         = GetSpellIDs(L"Auto Shot")
 local SHOOT_IDS             = GetSpellIDs(L"Shoot")
-
---- is spell multi-shot defined by spellID
-function castbar.is_spell_multi_shot(spellID)
-    return MULTI_SHOT_IDS[spellID] or false
-end
---- is spell aimed shot defined by spellID
-function castbar.is_spell_aimed_shot(spellID)
-    return AIMED_SHOT_IDS[spellID] or false
-end
---- is spell steady shot defined by spellID
-function castbar.is_spell_steady_shot(spellID)
-    return STEADY_SHOT_IDS[spellID] or false
-end
---- is spell auto shot defined by spellID
-function castbar.is_spell_auto_shot(spellID)
-    return AUTO_SHOT_IDS[spellID] or false
-end
---- is spell shoot defined by spellID
-function castbar.is_spell_shoot(spellID)
-    return SHOOT_IDS[spellID] or false
-end
 
 local PLAYER_CLASS          = addon_data.player.class
 local PLAYER_IS_RANGED      = addon_data.player.isRanged
@@ -122,7 +100,7 @@ end
 function castbar.UpdateCastTimer(elapsed)
     if not castbar.spellID then return end
 
-    local maxCastTime = SHOT_SPELL_IDS[castbar.spellID].castTime * addon_data.hunter.range_cast_speed_modifer
+    local maxCastTime = SHOT_SPELL_IDS[castbar.spellID].castTime * addon_data.player.rangedSpeedScale
 
     castbar.cast_timer = castbar.cast_timer + elapsed
     if castbar.cast_timer > maxCastTime + 0.1 then
@@ -153,18 +131,20 @@ function castbar.StartCastingSpell(spellID)
             local name = spellInfo.name
             local castTime = spellInfo.castTime
             if castTime > 0 and
-                not castbar.is_spell_auto_shot(spellID) and
-                not castbar.is_spell_shoot(spellID) then
+                not AUTO_SHOT_IDS[spellID] and
+                not SHOOT_IDS[spellID] then
                 castbar.casting = true
             end
 
-            if (not castbar.casting_shot) and (castbar.is_spell_multi_shot(spellID) and settings.show_multishot_cast_bar) or (castbar.is_spell_aimed_shot(spellID) and settings.show_aimedshot_cast_bar) then
+            local spell_aimed_enabled = AIMED_SHOT_IDS[spellID] and settings.show_aimedshot_cast_bar
+            local spell_multi_enabled = MULTI_SHOT_IDS[spellID] and settings.show_multishot_cast_bar
+            if (not castbar.casting_shot) and (spell_aimed_enabled or spell_multi_enabled) then
                 castbar.cast_start_time = GetTime()
                 castbar.casting_shot = true
                 castbar.spellID = spellID
                 castbar.pushbackValue = 1
 
-                castTime = SHOT_SPELL_IDS[spellID].castTime * addon_data.hunter.range_cast_speed_modifer
+                castTime = SHOT_SPELL_IDS[spellID].castTime * addon_data.player.rangedSpeedScale
                 castbar.cast_time = castTime
                 castbar.cast_timer = 0
                 castbar.frame.spell_bar:SetStatusBarColor(0.7, 0.4, 0, 1)
@@ -192,8 +172,8 @@ function castbar.OnUnitSpellCastSucceeded(unit, spellID)
         if SHOT_SPELL_IDS[spellID] then
             castbar.casting_shot = false
             -- only show green bar overlay if setting is enabled
-            local spell_aimed_enabled = (castbar.is_spell_aimed_shot(spellID) and settings.show_aimedshot_cast_bar)
-            local spell_multi_enabled = (castbar.is_spell_multi_shot(spellID) and settings.show_multishot_cast_bar)
+            local spell_aimed_enabled = AIMED_SHOT_IDS[spellID] and settings.show_aimedshot_cast_bar
+            local spell_multi_enabled = MULTI_SHOT_IDS[spellID] and settings.show_multishot_cast_bar
             if (spell_aimed_enabled or spell_multi_enabled) then
                 castbar.frame.spell_bar:SetValue(0)
                 castbar.frame.spell_spark:Hide()
@@ -206,14 +186,14 @@ end
 function castbar.OnUnitSpellCastFailed(unit, spellID)
     local frame = castbar.frame
     -- only care about if multi fails to cast, so ignore others
-    if unit == "player" and (castbar.is_spell_multi_shot(spellID) or castbar.is_spell_aimed_shot(spellID)) then
+    if unit == "player" and (MULTI_SHOT_IDS[spellID] or AIMED_SHOT_IDS[spellID]) then
 
         castbar.last_failed_time = GetTime()
         castbar.casting = false
         castbar.pushbackValue = 1
 
-        local spell_aimed_enabled = (castbar.is_spell_aimed_shot(spellID) and settings.show_aimedshot_cast_bar)
-        local spell_multi_enabled = (castbar.is_spell_multi_shot(spellID) and settings.show_multishot_cast_bar)
+        local spell_aimed_enabled = AIMED_SHOT_IDS[spellID] and settings.show_aimedshot_cast_bar
+        local spell_multi_enabled = MULTI_SHOT_IDS[spellID] and settings.show_multishot_cast_bar
         if spell_aimed_enabled or spell_multi_enabled then
             castbar.casting_shot = false
             castbar.frame.spell_bar:SetStatusBarColor(0.7, 0, 0, 1)
@@ -231,12 +211,12 @@ end
 
 function castbar.OnUnitSpellCastInterrupted(unit, spellID)
     local frame = castbar.frame
-    if unit == "player" and (castbar.is_spell_multi_shot(spellID) or castbar.is_spell_aimed_shot(spellID)) then
+    if unit == "player" and (MULTI_SHOT_IDS[spellID] or AIMED_SHOT_IDS[spellID]) then
         castbar.casting = false
         castbar.pushbackValue = 1
 
-        local spell_aimed_enabled = (castbar.is_spell_aimed_shot(spellID) and settings.show_aimedshot_cast_bar)
-        local spell_multi_enabled = (castbar.is_spell_multi_shot(spellID) and settings.show_multishot_cast_bar)
+        local spell_aimed_enabled = AIMED_SHOT_IDS[spellID] and settings.show_aimedshot_cast_bar
+        local spell_multi_enabled = MULTI_SHOT_IDS[spellID] and settings.show_multishot_cast_bar
         if spell_aimed_enabled or spell_multi_enabled then
             castbar.casting_shot = false
             frame.spell_bar:SetStatusBarColor(0.7, 0, 0, 1)

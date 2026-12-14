@@ -35,7 +35,7 @@
 ## AddonCompartmentFunc: WeaponSwingTimer_OnAddonCompartmentClick
 ## IconTexture: Interface\AddOns\WeaponSwingTimer\Shared\images\wst_logo_plain
 ## Author: LeftHandGlove, WatchYourSixx, Skad
-## Version: 3.0.0
+## Version: 3.1.0
 ## DefaultState: enabled
 ## OptionalDeps: ColorPickerPlus
 ## SavedVariables: WST_Profiles

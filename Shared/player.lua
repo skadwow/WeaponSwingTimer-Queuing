@@ -11,8 +11,11 @@ local L = addon_data.localization.get
 local player                = {}
 addon_data.player           = player
 
+local hunter
+
 local MAINHAND_SLOT         = ItemLocation:CreateFromEquipmentSlot(INVSLOT_MAINHAND)
 local OFFHAND_SLOT          = ItemLocation:CreateFromEquipmentSlot(INVSLOT_OFFHAND)
+local RANGED_SLOT           = ItemLocation:CreateFromEquipmentSlot(INVSLOT_RANGED)
 
 local GetSpellInfo          = addon_data.spells.GetSpellInfo
 local IsCurrentSpell        = addon_data.spells.IsCurrentSpell
@@ -44,31 +47,40 @@ player.frame                    = nil
 -- Values pertaining to the mainhand swing timer
 player.mainSpeedBase            = GetWeaponSpeed(INVSLOT_MAINHAND)
 player.mainSpeed                = player.mainSpeedBase
-player.mainSwingTimer           = player.mainSpeed
+player.mainSwingTimer           = 0
 player.mainSpeedPrev            = nil
 player.mainID                   = GetInventoryItemID("player", 16)
 player.mainSpeedChanged         = false
 player.mainSpeedSecret          = false
+player.mainSpeedDesync          = false
 
 -- Values pertaining to the offhand swing timer
 player.offSpeedBase             = GetWeaponSpeed(INVSLOT_OFFHAND)
 player.offSpeed                 = player.offSpeedBase
-player.offSwingTimer            = player.offSpeed
+player.offSwingTimer            = 0
 player.offSpeedPrev             = nil
 player.offID                    = GetInventoryItemID("player", 17)
 player.offSpeedChanged          = false
 player.offSpeedSecret           = false
-
--- Most recently measured attack speed scale
-player.speedScale               = not issecretvalue(UnitAttackSpeed("player")) and UnitAttackSpeed("player") / player.mainSpeedBase or 1
+player.offSpeedDesync           = false
 
 -- Ranged weapon id for checking if the ranged weapon has been changed
+player.rangedSpeedBase          = GetWeaponSpeed(INVSLOT_RANGED)
+player.rangedSpeed              = player.rangedSpeedBase
+player.rangedSpeedPrev          = nil
 player.rangedID                 = GetInventoryItemID("player", 18)
+player.rangedSpeedChanged       = false
+player.rangedSpeedSecret        = false
+
+-- Most recently measured attack speed scale
+player.speedScale               = 1
+player.rangedSpeedScale         = 1
 
 -- Player's wielding states for checking whether to display conditional elements
 player.hasTwoHand               = false
 player.hasOffHand               = false
 player.hasShield                = false
+player.hasRanged                = false
 
 -- Values for special handling of swing timers when swapping weapons
 player.tsWeaponSwap             = nil
@@ -86,7 +98,8 @@ player.tsPrevUnqueuedSpell      = 0
 player.tsPrevMhSwing            = 0
 player.tsPrevOhSwing            = 0
 player.tsPrevOhLimit            = 0
-player.tsPrevAura               = 0
+player.tsPrevAuraMain           = 0
+player.tsPrevAuraOff            = 0
 player.tsPrevParry              = 0
 player.tsPrevSpeed              = 0
 local BACKDATE_WINDOW           = 0.5000
@@ -161,6 +174,8 @@ player.default_settings         = {
 
 function player.LoadSettings()
     settings = addon_data.settings.player
+
+    hunter = addon_data.hunter
 end
 
 function player.RestoreDefaults()
@@ -210,85 +225,86 @@ end
 function player.OnPlayerLogin()
     player.UpdateMainWeapon()
     player.UpdateOffWeapon()
+    player.UpdateRangedWeapon()
 end
 
-local function scaleAttackSpeed()
+function player.ScaleMainSwingTimer()
     local ts = GetTimePreciseSec()
-    player.tsPrevSpeed = ts
 
-    local aura_ts = player.tsPrevAura
-    local t_speed_delay
-    local inBackdateWindow
-    local advancedSpeedScaling = settings.advanced_speed_scaling
-    if aura_ts > 0 then
-        t_speed_delay = ts - aura_ts
-        inBackdateWindow = t_speed_delay < BACKDATE_WINDOW
-        player.tsPrevAura = 0
+    if player.isShifting then return end
+
+    local dtPivot
+    if player.tsPrevAuraMain ~= 0 then
+        dtPivot = ts - player.tsPrevAuraMain
+        player.tsPrevAuraMain = 0
+    else
+        dtPivot = ts - player.tsPrevSpeed
     end
     if player.mainSpeedChanged
             and player.mainSpeedPrev
             and player.mainSpeed then
-        local old_speed = player.mainSpeedPrev
-        local new_speed = player.mainSpeed
-        local scale = new_speed / old_speed
-        local new_timer
-        if advancedSpeedScaling and inBackdateWindow then
-            local swing_ts = player.tsPrevMhSwing
-            local parry_ts = player.tsPrevParry
-            local scaled_timer, dt
+        local speed = player.mainSpeed
+        local scale = speed / player.mainSpeedPrev
+        local timer = player.mainSwingTimer
+        if settings.advanced_speed_scaling and dtPivot < BACKDATE_WINDOW then
+            local post = dtPivot < timer and dtPivot or timer
+            local pre = timer - post
+            timer = scale * pre + post
 
-            if swing_ts < aura_ts then                                      -- 1.a) if the most recent swing is prior to the aura event that triggered the speed change
-                scaled_timer = scale * (aura_ts - swing_ts)                     -- scaled timer at the aura event
-                dt = t_speed_delay                                              -- time since the aura event
-            else                                                            -- 1.b) if the most recent swing is after the aura event
-                scaled_timer = 0                                                -- scaled timer at the swing event
-                dt = ts - swing_ts                                              -- time since the swing event
-            end
-
-            if parry_ts > aura_ts then                                      -- 2. if there was a parry between the aura and speed events
-                local maxParryHaste = new_speed * 0.80                          -- minimum time parry hasted to
-                scaled_timer = scaled_timer - (parry_ts - aura_ts)              -- walk the timer forward to the parry event
-                if scaled_timer > maxParryHaste then                            -- if the new timer is past the minimum parry haste threshold
-                    scaled_timer = maxParryHaste                                  -- limit the timer to the threshold
+            local dtParry = ts - player.tsPrevParry
+            if dtParry < dtPivot then
+                post = dtParry
+                pre = timer - post
+                local maxParryHaste = speed * 0.80
+                if pre > maxParryHaste then
+                    timer = maxParryHaste + post
+                else
+                    timer = pre + post
                 end
-                dt = ts - parry_ts                                              -- update the remaining time to time since the parry event
             end
-            new_timer = scaled_timer + dt                                   -- the new swing timer is the timer scaled to the new speed at the most recent aura/swing/parry event minus the time from that event
         else
-            new_timer = player.mainSwingTimer * scale
+            timer = timer * scale
         end
-        player.mainSwingTimer = new_timer
-        player.tsPrevMhSwing = ts - new_timer                               -- shift the recorded swing timestamp to be as if no speed change occurred (for future calculations)
+        addon_data.utils.DebugPrint("SCALE", string.format("%.3f/%.3f -> %.3f/%.3f", player.mainSwingTimer, player.mainSpeedPrev, timer, player.mainSpeed))
+        player.mainSwingTimer = timer
+        player.tsPrevMhSwing = ts - timer
     end
+end
+
+function player.ScaleOffSwingTimer()
+    local ts = GetTimePreciseSec()
+
+    local dtPivot
+    if player.tsPrevAuraOff ~= 0 then
+        dtPivot = ts - player.tsPrevAuraOff
+        player.tsPrevAuraOff = 0
+    else
+        dtPivot = ts - player.tsPrevSpeed
+    end
+    local inBackdateWindow = dtPivot < BACKDATE_WINDOW
     if player.offSpeedChanged
             and player.hasOffHand
             and player.offSpeedPrev
             and player.offSpeed then
-        local old_speed = player.offSpeedPrev
-        local new_speed = player.offSpeed
-        local scale = new_speed / old_speed
-        local swing_ts = player.tsPrevOhSwing
-        local new_timer
-        if advancedSpeedScaling and inBackdateWindow and player.tsPrevOhLimit < swing_ts then
-            local scaled_timer, dt
+        local speed = player.offSpeed
+        local scale = speed / player.offSpeedPrev
+        local timer = player.offSwingTimer
+        if settings.advanced_speed_scaling and inBackdateWindow then
+            local post = dtPivot < timer and dtPivot or timer
+            local pre = timer - post
+            timer = scale * pre + post
 
-            if swing_ts < aura_ts then
-                scaled_timer = scale * (aura_ts - swing_ts)
-                dt = t_speed_delay
-            else
-                scaled_timer = 0
-                dt = ts - swing_ts
-            end
-
-            new_timer = scaled_timer + dt
-            if not player.isAttacking and new_timer > OFFHAND_IDLE_LIMIT * new_speed then
-                new_timer = OFFHAND_IDLE_LIMIT * new_speed
+            if not player.isAttacking then
+                local limit = OFFHAND_IDLE_LIMIT * speed
+                if timer > limit then
+                    timer = limit
+                end
             end
         else
-            new_timer = player.offSwingTimer * scale
+            timer = timer * scale
         end
-        player.offSwingTimer = new_timer
-        player.tsPrevOhSwing = ts - new_timer
+        player.offSwingTimer = timer
+        player.tsPrevOhSwing = ts - timer
     end
 end
 
@@ -299,6 +315,7 @@ function player.OnAttackSpeedChanged()
 
     player.UpdateMainWeaponSpeed()
     player.UpdateOffWeaponSpeed()
+    player.UpdateRangedWeaponSpeed()
 
     if player.isShifting then
         local new_spd_mh = player.mainSpeed
@@ -312,7 +329,6 @@ function player.OnAttackSpeedChanged()
             player.mainSpeedChanged = player.mainSpeed ~= player.mainSpeedPrev
         end
     end
-    scaleAttackSpeed()
 end
 
 function player.OnInventoryChange()
@@ -361,30 +377,30 @@ function player.OnInventoryChange()
 end
 
 function player.UpdateMainWeapon()
-    player.mainID   = GetInventoryItemID("player", INVSLOT_MAINHAND)
-    player.mainSpeedBase  = GetWeaponSpeed(INVSLOT_MAINHAND)
+    player.mainID           = GetInventoryItemID("player", INVSLOT_MAINHAND)
+    player.mainSpeedBase    = GetWeaponSpeed(INVSLOT_MAINHAND)
 
     if C_Item.DoesItemExist(MAINHAND_SLOT) then
-        player.hasTwoHand = C_Item.GetItemInventoryType(MAINHAND_SLOT) == Enum.InventoryType.Index2HweaponType
+        player.hasTwoHand   = C_Item.GetItemInventoryType(MAINHAND_SLOT) == Enum.InventoryType.Index2HweaponType
     else
-        player.hasTwoHand = false
+        player.hasTwoHand   = false
     end
 
     player.UpdateMainWeaponSpeed()
 end
 
 function player.UpdateOffWeapon()
-    player.offID    = GetInventoryItemID("player", INVSLOT_OFFHAND)
-    player.offSpeedBase   = GetWeaponSpeed(INVSLOT_OFFHAND)
+    player.offID            = GetInventoryItemID("player", INVSLOT_OFFHAND)
+    player.offSpeedBase     = GetWeaponSpeed(INVSLOT_OFFHAND)
 
     if C_Item.DoesItemExist(OFFHAND_SLOT) then
         local itemType = C_Item.GetItemInventoryType(OFFHAND_SLOT)
-        player.hasOffHand = itemType == Enum.InventoryType.IndexWeaponType or
-                      itemType == Enum.InventoryType.IndexWeaponoffhandType
-        player.hasShield  = itemType == Enum.InventoryType.IndexShieldType
+        player.hasOffHand   = itemType == Enum.InventoryType.IndexWeaponType or
+                                itemType == Enum.InventoryType.IndexWeaponoffhandType
+        player.hasShield    = itemType == Enum.InventoryType.IndexShieldType
     else
-        player.hasOffHand = false
-        player.hasShield  = false
+        player.hasOffHand   = false
+        player.hasShield    = false
     end
 
     player.UpdateOffWeaponSpeed()
@@ -392,51 +408,127 @@ function player.UpdateOffWeapon()
 end
 
 function player.UpdateRangedWeapon()
-    player.rangedID = GetInventoryItemID("player", INVSLOT_RANGED)
+    player.rangedID         = GetInventoryItemID("player", INVSLOT_RANGED)
+    player.rangedSpeedBase  = GetWeaponSpeed(INVSLOT_RANGED)
+
+    if C_Item.DoesItemExist(RANGED_SLOT) then
+        local itemType = C_Item.GetItemInventoryType(RANGED_SLOT)
+        player.hasRanged    = itemType == Enum.InventoryType.IndexRangedType or
+                                itemType == Enum.InventoryType.IndexRangedrightType or
+                                itemType == Enum.InventoryType.IndexThrownType
+    else
+        player.hasRanged    = false
+    end
+
+    player.UpdateRangedWeaponSpeed()
+    hunter.UpdateRangedDisplay()
 end
 
 function player.UpdateMainWeaponSpeed()
     local attackSpeed, _ = UnitAttackSpeed("player")
-    if not issecretvalue(attackSpeed) then
-        player.mainSpeedSecret = false
-        player.SetMainWeaponSpeed(attackSpeed)
-    else
-        player.mainSpeedSecret = true
-        player.SetMainWeaponSpeed(player.speedScale * player.mainSpeedBase)
-    end
+    player.SetMainWeaponSpeed(attackSpeed)
 end
 
 function player.UpdateOffWeaponSpeed()
     local _, offhandAttackSpeed = UnitAttackSpeed("player")
     if not offhandAttackSpeed then return end
+    player.SetOffWeaponSpeed(offhandAttackSpeed)
+end
 
-    if not issecretvalue(offhandAttackSpeed) then
-        player.offSpeedSecret = false
-        player.SetOffWeaponSpeed(offhandAttackSpeed)
+function player.UpdateRangedWeaponSpeed()
+    local speed, _, _, _, _, _  = UnitRangedDamage("player")
+    if issecretvalue(speed) or speed == 0 then return end
+
+    if not issecretvalue(speed) then
+        player.rangedSpeedSecret = false
+        player.SetRangedWeaponSpeed(speed)
     else
-        player.offSpeedSecret = true
-        player.SetOffWeaponSpeed(player.speedScale * player.offSpeedBase)
+        player.rangedSpeedSecret = true
+        player.SetRangedWeaponSpeed(player.rangedSpeedScale * player.rangedSpeedBase)
     end
 end
 
-function player.SetMainWeaponSpeed(attackSpeed)
-    if player.mainSpeedSecret and player.mainSwingTimer > player.mainSpeed / 2 then return end
+function player.SetMainWeaponSpeed(speed)
+    local isSecret  = issecretvalue(speed)
+    local nearStart = player.mainSwingTimer < player.mainSpeed / 2
+    local canScale  = not isSecret and (not player.mainSpeedSecret or not player.inCombat)
 
-    player.mainSpeedPrev = player.mainSpeed
-    player.mainSpeed = attackSpeed
-    player.mainSpeedChanged = attackSpeed ~= player.mainSpeedPrev
-    player.speedScale = attackSpeed / player.mainSpeedBase
-    main_bar:SetMinMaxValues(0, attackSpeed)
+    addon_data.utils.DebugPrint(string.format("%.3f", player.mainSpeed), "->", string.format("%.3f", speed), "wasS?", player.mainSpeedSecret, "isS?", isSecret, string.format("%.3f/%.3f", player.mainSwingTimer, player.mainSpeed))
+
+    if canScale then
+        player.mainSpeedDesync = false
+
+        main_bar:SetMinMaxValues(0, speed)
+        player.mainSpeedPrev = player.mainSpeed
+        player.mainSpeed = speed
+        player.mainSpeedChanged = speed ~= player.mainSpeedPrev
+        player.speedScale = speed / player.mainSpeedBase
+        player.ScaleMainSwingTimer()
+    elseif nearStart then
+        main_bar:SetMinMaxValues(0, speed)
+        if not isSecret then
+            player.mainSpeedDesync = false
+
+            player.mainSpeedPrev = player.mainSpeed
+            player.mainSpeed = speed
+            player.mainSpeedChanged = speed ~= player.mainSpeedPrev
+            player.speedScale = speed / player.mainSpeedBase
+        else
+            player.mainSpeedDesync = true
+        end
+    end
+
+    player.mainSpeedSecret = isSecret
 end
 
-function player.SetOffWeaponSpeed(attackSpeed)
-    if player.offSpeedSecret and player.offSwingTimer > player.offSpeed / 2 then return end
+function player.SetOffWeaponSpeed(speed)
+    if not player.hasOffHand then return end
 
-    player.offSpeedPrev = player.offSpeed
-    player.offSpeed = attackSpeed
-    player.offSpeedChanged = attackSpeed ~= player.offSpeedPrev
-    player.speedScale = attackSpeed / player.offSpeedBase
-    off_bar:SetMinMaxValues(0, attackSpeed or 0)
+    local isSecret  = issecretvalue(speed)
+    local nearStart = player.offSwingTimer < player.offSpeed / 2
+    local canScale  = not isSecret and (not player.offSpeedSecret or not player.inCombat)
+
+    if canScale then
+        player.offSpeedDesync = false
+
+        off_bar:SetMinMaxValues(0, speed)
+        player.offSpeedPrev = player.offSpeed
+        player.offSpeed = speed
+        player.offSpeedChanged = speed ~= player.offSpeedPrev
+        player.speedScale = speed / player.offSpeedBase
+        player.ScaleOffSwingTimer()
+    elseif nearStart then
+        off_bar:SetMinMaxValues(0, speed)
+        if not isSecret then
+            player.offSpeedDesync = false
+
+            player.offSpeedPrev = player.offSpeed
+            player.offSpeed = speed
+            player.offSpeedChanged = speed ~= player.offSpeedPrev
+            player.speedScale = speed / player.offSpeedBase
+        else
+            player.offSpeedDesync = true
+        end
+    end
+
+    player.offSpeedSecret = isSecret
+end
+
+function player.SetRangedWeaponSpeed(speed)
+    if not player.hasRanged then return end
+    if player.rangedSpeedSecret then return end
+
+    player.rangedSpeedPrev = player.rangedSpeed
+    player.rangedSpeed = speed
+    player.rangedSpeedChanged = speed ~= player.rangedSpeedPrev
+    player.rangedSpeedScale = speed / player.rangedSpeedBase
+    if player.rangedSpeedChanged then
+        if not hunter.auto_shot_ready then
+            hunter.shotTimer = hunter.shotTimer * (speed / player.rangedSpeedPrev)
+        end
+    end
+    hunter.UpdateShootCastSpeed()
+    hunter.UpdateStatusBarBounds()
 end
 
 function player.ResetMainSwingTimer(carry)
@@ -449,12 +541,13 @@ function player.ResetMainSwingTimer(carry)
         player.UpdateMainSwingTimer(carry)
     end
     if player.isShifting then
+        player.isShifting = false
         if shift_speed then
             player.mainSpeed = shift_speed
             player.mainSpeedChanged = true
-            scaleAttackSpeed()
+            player.tsPrevSpeed = ts
+            player.ScaleMainSwingTimer()
         end
-        player.isShifting = false
         shift_scale = nil
         shift_speed = nil
     end
@@ -599,7 +692,7 @@ function player.OnUiErrorMessage()
 end
 
 function player.UpdateMainSparkDisplay()
-    if player.mainSpeedSecret then
+    if player.mainSpeedDesync then
         main_spark:Hide()
     else
         if addon_data.settings.appearance.sparks and player.mainSwingTimer < player.mainSpeed then
@@ -618,7 +711,7 @@ end
 
 function player.UpdateOffSparkDisplay()
     if player.hasOffHand then
-        if player.offSpeedSecret then
+        if player.offSpeedDesync then
             off_spark:Hide()
         else
             if player.offSwingTimer < 0 then
@@ -642,14 +735,12 @@ end
 
 function player.UpdateMainSwingTimer(elapsed)
     if settings.enabled then
-        local mainSpeed = player.mainSpeed
+        local mainSpeed      = player.mainSpeed
+        local mainSwingTimer = player.mainSwingTimer + elapsed
+        local overflow       = mainSwingTimer - mainSpeed
 
-        player.mainSwingTimer = player.mainSwingTimer + elapsed
-
-        local overflow = player.mainSwingTimer - mainSpeed
-
-        if not player.mainSpeedSecret then
-            player.mainSwingTimer = min(player.mainSwingTimer, mainSpeed)
+        if not player.mainSpeedDesync and mainSwingTimer > mainSpeed then
+            mainSwingTimer = mainSpeed
         end
 
         if overflow < elapsed then
@@ -660,8 +751,8 @@ function player.UpdateMainSwingTimer(elapsed)
             if player.isAttacking then
                 mh_overflow = mh_overflow + overflow
                 if player.flagSwingError and mh_overflow > SWING_ERROR_THRESHOLD then
-                    player.mainSwingTimer = player.mainSwingTimer - (SWING_ERROR_PUSHBACK - SWING_ERROR_THRESHOLD)
-                    player.tsPrevMhSwing = GetTimePreciseSec() - player.mainSwingTimer
+                    mainSwingTimer = mainSwingTimer - (SWING_ERROR_PUSHBACK - SWING_ERROR_THRESHOLD)
+                    player.tsPrevMhSwing = GetTimePreciseSec() - mainSwingTimer
                     mh_overflow = 0
                 end
             end
@@ -671,12 +762,13 @@ function player.UpdateMainSwingTimer(elapsed)
             idleTime = idleTime + overflow
         end
 
+        player.mainSwingTimer = mainSwingTimer
         if settings.fill_empty then
-            main_bar:SetValue(player.mainSwingTimer)
+            main_bar:SetValue(mainSwingTimer)
         else
-            main_bar:SetValue(mainSpeed - player.mainSwingTimer)
+            main_bar:SetValue(mainSpeed - mainSwingTimer)
         end
-        main_right_text:SetText(max(SimpleRound(mainSpeed - player.mainSwingTimer, 0.1), 0))
+        main_right_text:SetText(max(SimpleRound(mainSpeed - mainSwingTimer, 0.1), 0))
 
         player.UpdateMainSparkDisplay()
     end
@@ -685,30 +777,31 @@ end
 function player.UpdateOffSwingTimer(elapsed)
     if settings.enabled then
         if player.hasOffHand then
-            local offSpeed = player.offSpeed
+            local offSpeed      = player.offSpeed
+            local offSwingTimer = player.offSwingTimer + elapsed
 
-            player.offSwingTimer = player.offSwingTimer + elapsed
-            if not player.isAttacking and player.offSwingTimer > OFFHAND_IDLE_LIMIT * offSpeed then
-                player.offSwingTimer = OFFHAND_IDLE_LIMIT * offSpeed
+            if not player.isAttacking and offSwingTimer > OFFHAND_IDLE_LIMIT * offSpeed then
+                offSwingTimer = OFFHAND_IDLE_LIMIT * offSpeed
             end
 
-            local overflow = player.offSwingTimer - offSpeed
+            local overflow = offSwingTimer - offSpeed
 
             if overflow > 0 then
                 oh_overflow = oh_overflow + overflow
                 if player.flagSwingError and oh_overflow > SWING_ERROR_THRESHOLD then
-                    player.offSwingTimer = player.mainSwingTimer - (SWING_ERROR_PUSHBACK - oh_overflow)
-                    player.tsPrevOhSwing = GetTimePreciseSec() - player.offSwingTimer
+                    offSwingTimer = offSwingTimer - (SWING_ERROR_PUSHBACK - SWING_ERROR_THRESHOLD)
+                    player.tsPrevOhSwing = GetTimePreciseSec() - offSwingTimer
                     oh_overflow = 0
                 end
             end
 
+            player.offSwingTimer = offSwingTimer
             if settings.fill_empty then
-                off_bar:SetValue(player.offSwingTimer)
+                off_bar:SetValue(offSwingTimer)
             else
-                off_bar:SetValue(offSpeed - player.offSwingTimer)
+                off_bar:SetValue(offSpeed - offSwingTimer)
             end
-            off_right_text:SetText(max(SimpleRound(player.offSpeed - player.offSwingTimer, 0.1), 0))
+            off_right_text:SetText(max(SimpleRound(offSpeed - offSwingTimer, 0.1), 0))
 
             player.UpdateOffSparkDisplay()
         end
@@ -809,24 +902,26 @@ function player.UpdateVisualsOnSettingsChange()
         main_bar:SetHeight(settings.height)
         off_bar:SetHeight(settings.height)
 
-        if settings.fill_empty then
-            main_bar:SetValue(player.mainSwingTimer)
-            if player.hasOffHand then
-                off_bar:SetValue(player.offSwingTimer)
-            end
-        else
-            main_bar:SetValue(player.mainSpeed - player.mainSwingTimer)
-            if player.hasOffHand then
-                off_bar:SetValue(player.offSpeed - player.offSwingTimer)
-            end
-        end
-
         main_spark:SetSize(16, settings.height)
         main_spark:ClearPoint("LEFT")
         main_spark:ClearPoint("RIGHT")
         off_spark:SetSize(16, settings.height)
         off_spark:ClearPoint("LEFT")
         off_spark:ClearPoint("RIGHT")
+
+        if player.mainSwingTimer then
+            if settings.fill_empty then
+                main_bar:SetValue(player.mainSwingTimer)
+                if player.hasOffHand then
+                    off_bar:SetValue(player.offSwingTimer)
+                end
+            else
+                main_bar:SetValue(player.mainSpeed - player.mainSwingTimer)
+                if player.hasOffHand then
+                    off_bar:SetValue(player.offSpeed - player.offSwingTimer)
+                end
+            end
+        end
 
         player.UpdateMainSparkDisplay()
         player.UpdateOffSparkDisplay()
@@ -915,7 +1010,6 @@ function player.InitializeVisuals()
     main_bar:SetPoint("LEFT")
     main_bar:SetPoint("RIGHT")
     main_bar:SetPoint("TOP")
-    main_bar:SetMinMaxValues(0, player.mainSpeed)
     -- Create the main spark
     frame.main_spark = frame.sparkFrame:CreateTexture(nil,"OVERLAY")
     main_spark = frame.main_spark
@@ -941,7 +1035,6 @@ function player.InitializeVisuals()
     off_bar:SetPoint("LEFT")
     off_bar:SetPoint("RIGHT")
     off_bar:SetPoint("BOTTOM")
-    off_bar:SetMinMaxValues(0, player.offSpeed)
     -- Create the off spark
     frame.off_spark = frame.sparkFrame:CreateTexture(nil,"OVERLAY")
     off_spark = frame.off_spark

@@ -10,10 +10,16 @@ addon_data.spells       = spells
 ---@type table<SpellID, SpellLine>
 local SPELL_INFO        = {}
 
+-- Ranged Weapons
+SPELL_INFO[2480]        = {spellID = 2480, name = L"Shoot Bow", castTime = 1.0}
+SPELL_INFO[2764]        = {spellID = 2764, name = L"Throw", castTime = 0.0}
+SPELL_INFO[5019]        = {spellID = 5019, name = L"Shoot", castTime = 1.0}
+SPELL_INFO[7918]        = {spellID = 7918, name = L"Shoot Gun", castTime = 1.0}
+SPELL_INFO[7919]        = {spellID = 7919, name = L"Shoot Crossbow", castTime = 1.0}
+
 -- Hunter
-SPELL_INFO[75]          = {name = L"Auto Shot"}
-SPELL_INFO[5019]        = {name = L"Shoot"}
-SPELL_INFO[5384]        = {name = L"Feign Death"}
+SPELL_INFO[75]          = {spellID = 75, name = L"Auto Shot"}
+SPELL_INFO[5384]        = {spellID = 2480, name = L"Feign Death"}
 
 if addon_data.utils.IsClassicWow() then
     -- Hunter

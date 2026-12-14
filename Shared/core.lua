@@ -66,6 +66,8 @@ core.events = {
     "PLAYER_TARGET_CHANGED",
     "SPELL_UPDATE_COOLDOWN",
     "SPELLS_CHANGED",
+    "START_AUTOREPEAT_SPELL",
+    "STOP_AUTOREPEAT_SPELL",
     "UI_ERROR_MESSAGE",
     "UNIT_ATTACK_SPEED",
     "UNIT_INVENTORY_CHANGED",
@@ -75,10 +77,6 @@ core.events = {
     "UNIT_SPELLCAST_SENT",
     "UNIT_SPELLCAST_SUCCEEDED",
 }
-if player.isRanged then
-    tinsert(core.events, "START_AUTOREPEAT_SPELL")
-    tinsert(core.events, "STOP_AUTOREPEAT_SPELL")
-end
 
 function core.LoadAllSettings()
     profiles.LoadSettings()
@@ -110,14 +108,14 @@ end
 function core.InitializeAllVisuals()
     player.InitializeVisuals()
     target.InitializeVisuals()
+    hunter.InitializeVisuals()
     if PLAYER_CLASS == "WARRIOR" then
         warrior.InitializeVisuals()
     elseif PLAYER_CLASS == "DRUID" then
         druid.InitializeVisuals()
     elseif PLAYER_CLASS == "PALADIN" then
         paladin.InitializeVisuals()
-    elseif player.isRanged then
-        hunter.InitializeVisuals()
+    elseif PLAYER_CLASS == "HUNTER" then
         castbar.InitializeVisuals()
     end
     config.InitializeVisuals()
@@ -146,32 +144,20 @@ function core.UpdateAllVisualsOnSettingsChange()
     appearance.UpdateVisualsOnSettingsChange()
 end
 
-local noop = function() end
-local UPDATE_FUNCS = {
-    ["HUNTER"] = function(elapsed)
+local CoreFrame_OnUpdate
+if PLAYER_CLASS == "HUNTER" then
+    CoreFrame_OnUpdate = function(self, elapsed)
+        player.OnUpdate(elapsed)
+        target.OnUpdate(elapsed)
         hunter.OnUpdate(elapsed)
         castbar.OnUpdate(elapsed)
-    end,
-    ["MAGE"] = function(elapsed)
+    end
+else
+    CoreFrame_OnUpdate = function(self, elapsed)
+        player.OnUpdate(elapsed)
+        target.OnUpdate(elapsed)
         hunter.OnUpdate(elapsed)
-        castbar.OnUpdate(elapsed)
-    end,
-    ["PRIEST"] = function(elapsed)
-        hunter.OnUpdate(elapsed)
-        castbar.OnUpdate(elapsed)
-    end,
-    ["WARLOCK"] = function(elapsed)
-        hunter.OnUpdate(elapsed)
-        castbar.OnUpdate(elapsed)
-    end,
-}
-
-local classFunc = UPDATE_FUNCS[PLAYER_CLASS] or noop
-
-local function CoreFrame_OnUpdate(self, elapsed)
-    player.OnUpdate(elapsed)
-    target.OnUpdate(elapsed)
-    classFunc(elapsed)
+    end
 end
 
 function core.RegisterEvents()
@@ -192,9 +178,6 @@ function frame:OnAddonLoaded()
     core.LoadAllSettings()
     core.InitializeAllVisuals()
 
-    player.ZeroizeSwingTimers()
-    target.ZeroizeSwingTimers()
-
     if settings.welcome_message then
         utils.PrintMsg(LOAD_MESSAGE)
     end
@@ -205,24 +188,23 @@ function frame:ADDON_LOADED(name)
     self:OnAddonLoaded()
 end
 
-if player.isRanged then
-    function frame:UNIT_INVENTORY_CHANGED(unitTarget)
-        if unitTarget == "player" then
-            player.OnInventoryChange()
-            if PLAYER_CLASS == "WARRIOR" then
-                warrior.OnInventoryChange()
-            end
-            hunter.OnInventoryChange()
-        elseif unitTarget == "target" then
-            target.OnInventoryChange()
+function frame:UNIT_INVENTORY_CHANGED(unitTarget)
+    if unitTarget == "player" then
+        player.OnInventoryChange()
+        if PLAYER_CLASS == "WARRIOR" then
+            warrior.OnInventoryChange()
         end
+    elseif unitTarget == "target" then
+        target.OnInventoryChange()
     end
+end
 
+if PLAYER_CLASS == "HUNTER" then
     function frame:UNIT_SPELLCAST_INTERRUPTED(unitTarget, _, spellID)
         if unitTarget == "player" then
             player.OnUnitSpellCastInterrupted(unitTarget, spellID)
             queuing.OnUnitSpellCastInterrupted(unitTarget, spellID)
-            hunter.OnUnitSpellCastInterrupted(unitTarget, spellID)
+            hunter.OnUnitSpellCastInterrupted(spellID)
             castbar.OnUnitSpellCastInterrupted(unitTarget, spellID)
         end
     end
@@ -231,7 +213,7 @@ if player.isRanged then
         if unitTarget == "player" then
             player.OnUnitSpellCastSucceeded(unitTarget, spellID)
             queuing.OnUnitSpellCastSucceeded(unitTarget, spellID)
-            hunter.OnUnitSpellCastSucceeded(unitTarget, spellID)
+            hunter.OnUnitSpellCastSucceeded(spellID)
             castbar.OnUnitSpellCastSucceeded(unitTarget, spellID)
         end
     end
@@ -240,6 +222,7 @@ if player.isRanged then
         if unitTarget == "player" then
             player.OnUnitSpellCastFailed(unitTarget, spellID)
             queuing.OnUnitSpellCastFailed(unitTarget, spellID)
+            hunter.OnUnitSpellCastFailed(spellID)
             castbar.OnUnitSpellCastFailed(unitTarget, spellID)
         end
     end
@@ -248,26 +231,16 @@ if player.isRanged then
         if unitTarget == "player" then
             player.OnUnitSpellCastFailedQuiet(unitTarget, spellID)
             queuing.OnUnitSpellCastFailedQuiet(unitTarget, spellID)
-            hunter.OnUnitSpellCastFailedQuiet(unitTarget, spellID)
+            hunter.OnUnitSpellCastFailedQuiet(spellID)
             castbar.OnUnitSpellCastFailedQuiet(unitTarget, spellID)
         end
     end
 else
-    function frame:UNIT_INVENTORY_CHANGED(unitTarget)
-        if unitTarget == "player" then
-            player.OnInventoryChange()
-            if PLAYER_CLASS == "WARRIOR" then
-                warrior.OnInventoryChange()
-            end
-        elseif unitTarget == "target" then
-            target.OnInventoryChange()
-        end
-    end
-
     function frame:UNIT_SPELLCAST_INTERRUPTED(unitTarget, _, spellID)
         if unitTarget == "player" then
             player.OnUnitSpellCastInterrupted(unitTarget, spellID)
             queuing.OnUnitSpellCastInterrupted(unitTarget, spellID)
+            hunter.OnUnitSpellCastInterrupted(spellID)
         end
     end
 
@@ -275,6 +248,7 @@ else
         if unitTarget == "player" then
             player.OnUnitSpellCastSucceeded(unitTarget, spellID)
             queuing.OnUnitSpellCastSucceeded(unitTarget, spellID)
+            hunter.OnUnitSpellCastSucceeded(spellID)
         end
     end
 
@@ -282,6 +256,7 @@ else
         if unitTarget == "player" then
             player.OnUnitSpellCastFailed(unitTarget, spellID)
             queuing.OnUnitSpellCastFailed(unitTarget, spellID)
+            hunter.OnUnitSpellCastFailed(spellID)
         end
     end
 
@@ -289,20 +264,19 @@ else
         if unitTarget == "player" then
             player.OnUnitSpellCastFailedQuiet(unitTarget, spellID)
             queuing.OnUnitSpellCastFailedQuiet(unitTarget, spellID)
+            hunter.OnUnitSpellCastFailedQuiet(spellID)
         end
     end
 end
 
 function frame:PLAYER_LOGIN()
     player.OnPlayerLogin()
-    hunter.OnPlayerLogin()
     if PLAYER_CLASS == "WARRIOR" then
         warrior.OnPlayerLogin()
     elseif PLAYER_CLASS == "PALADIN" then
         paladin.OnPlayerLogin()
     end
 end
-
 
 function frame:PLAYER_IN_COMBAT_CHANGED(inCombat)
     player.OnInCombatChanged(inCombat)
@@ -331,11 +305,11 @@ function frame:SPELLS_CHANGED()
 end
 
 function frame:START_AUTOREPEAT_SPELL()
-    hunter.OnStartAutorepeatSpell()
+    hunter.isShooting = true
 end
 
 function frame:STOP_AUTOREPEAT_SPELL()
-    hunter.OnStopAutorepeatSpell()
+    hunter.isShooting = false
 end
 
 function frame:SPELL_UPDATE_COOLDOWN(spellID)
